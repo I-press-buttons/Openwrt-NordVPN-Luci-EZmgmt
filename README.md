@@ -653,13 +653,21 @@ On every apply the backend first works out which routing mode applies:
       `/etc/config/dhcp`.
     - One MARK rule gives LAN traffic to those addresses the device mark.
     - This needs `dnsmasq-full`; without it nothing is created and the page
-      warns. It's IPv4 only, at most 64 domains per instance, and only works
-      for clients that use the router's DNS (DNS-over-HTTPS bypasses it).
-    - A firewall reload empties the set. After its own changes the backend
-      puts the addresses back (unless a domain was removed from the list)
-      and reloads dnsmasq, which only restarts it when its config changed;
-      after anyone else's reload the set refills as clients look the names
-      up again.
+      warns. At most 64 domains per instance, and it only works for clients
+      that use the router's DNS (DNS-over-HTTPS bypasses it).
+    - The tunnel carries IPv4 only. The domains' IPv6 addresses go into a
+      second set (`nv_<interface>_dom6`) with the same mark, so with *Block
+      IPv6* on, the mark's IPv6 prohibit rule stops a dual-stack client from
+      reaching a steered site over WAN IPv6, and it falls back to IPv4
+      through the tunnel. With *Block IPv6* off, that IPv6 traffic uses the
+      normal WAN route.
+    - A firewall reload empties the sets. After its own changes the backend
+      puts the IPv4 addresses back (unless a domain was removed from the
+      list) and reloads dnsmasq, which only restarts it when its config
+      changed; after anyone else's reload, and for IPv6 always, the sets
+      refill as clients look the names up again. Until a client does, its
+      traffic to an address it still has cached is not marked and uses the
+      normal WAN route.
 
   - **NordVPN DNS:** an fw4 DNAT per steered device (by MAC) and per local
     subnet of each steered network sends their port-53 traffic to the
@@ -677,7 +685,14 @@ On every apply the backend first works out which routing mode applies:
   table's id, `0xfe000000`, as their mark. One `mark … lookup main` rule per
   family at priority 18000 comes before every steering and prohibit rule,
   so excluded traffic skips the tunnel and the kill switch and keeps its
-  IPv6. With *Route all LAN traffic* they rely on its LAN-zone steering
+  IPv6.
+
+  An excluded domain excludes its **addresses**, for every client. A site
+  behind a shared CDN (Cloudflare, Akamai, Fastly and the like) shares those
+  addresses with many unrelated sites, so excluding it also sends every
+  client's traffic to those other sites over the normal WAN route, with your
+  real IP. The set keeps an address until the next firewall reload. Prefer
+  excluding a device, or a domain with its own addresses. With *Route all LAN traffic* they rely on its LAN-zone steering
   described under *Automatic*: its kill switch is a set of `prohibit` rules
   that the exception rule comes before.
 

@@ -1625,6 +1625,27 @@ write_cache(cache, cpath);
 		(f) => f.src == 'lan' && f.dest == 'nordvpn_rs')), 1);
 	ok('user dnsmasq ipset untouched', global.MOCK_UCI.dhcp.user != null && global.MOCK_UCI.dhcp.user.domain[0] == 'user.example');
 
+	// IPv6: the tunnel carries none, so a dual-stack client must not reach a
+	// steered domain over WAN IPv6. dnsmasq fills a second (IPv6) set from
+	// the AAAA answers, it gets the same mark, and the mark's IPv6 prohibit
+	// blocks it, so clients fall back to IPv4 through the tunnel.
+	let sets6 = count('firewall', 'domain_set6');
+	ok('ipv6: one fw4 ipset', length(sets6) == 1 && sets6[0]['.type'] == 'ipset' &&
+		sets6[0].name == 'nv_nordvpn_rs_dom6' && sets6[0].family == 'ipv6' &&
+		sprintf('%J', sets6[0].match) == sprintf('%J', [ 'dest_ip' ]));
+	let mr6 = count('firewall', 'domain_mark6');
+	ok('ipv6: one MARK rule on the set, same mark', length(mr6) == 1 && mr6[0].ipset == 'nv_nordvpn_rs_dom6' &&
+		mr6[0].family == 'ipv6' && mr6[0].target == 'MARK' && mr6[0].src == 'lan' && mr6[0].dest == '*' &&
+		mr6[0].set_xmark == '0x64000000/0xff000000');
+	let dd6 = count('dhcp', 'domain_dns6');
+	ok('ipv6: one dnsmasq nftset section', length(dd6) == 1 && dd6[0]['.type'] == 'ipset' &&
+		sprintf('%J', dd6[0].name) == sprintf('%J', [ 'nv_nordvpn_rs_dom6' ]) &&
+		sprintf('%J', dd6[0].domain) == sprintf('%J', [ 'example.com', 'b.org' ]) &&
+		dd6[0].table == 'fw4' && dd6[0].table_family == 'inet' && dd6[0].family == '6');
+	let v6 = count('network', 'dev_v6');
+	ok('ipv6: the mark is prohibited over IPv6', length(v6) == 1 && v6[0]['.type'] == 'rule6' &&
+		v6[0].mark == '0x64000000/0xff000000' && v6[0].action == 'prohibit');
+
 	res = enforce_routing(uci, msteer({}), yes);
 	ok('domain steering is idempotent', !res.changed_network && !res.changed_firewall && !res.changed_dhcp);
 	eq('an unchanged domain list keeps its set across a reload', res.keep_sets, [ 'nv_nordvpn_rs_dom' ]);
@@ -1652,11 +1673,13 @@ write_cache(cache, cpath);
 
 	res = enforce_routing(uci, msteer({ routing_table: '101' }), yes);
 	ok('a table change moves the domain mark', count('firewall', 'domain_mark')[0].set_xmark == '0x65000000/0xff000000');
+	ok('a table change moves the IPv6 domain mark', (count('firewall', 'domain_mark6')[0] || {}).set_xmark == '0x65000000/0xff000000');
 
 	res = enforce_routing(uci, msteer({}), { nftset: false });
 	ok('unsupported dnsmasq: no domain objects', length(count('firewall', 'domain_set')) == 0 &&
 		length(count('firewall', 'domain_mark')) == 0 && length(count('dhcp', 'domain_dns')) == 0 &&
-		length(count('network', 'dev_lookup')) == 0);
+		length(count('firewall', 'domain_set6')) == 0 && length(count('firewall', 'domain_mark6')) == 0 &&
+		length(count('dhcp', 'domain_dns6')) == 0 && length(count('network', 'dev_lookup')) == 0);
 	ok('unsupported dnsmasq: note', length(filter(res.notes, (n) => index(n, 'dnsmasq-full') >= 0)) == 1);
 
 	enforce_routing(uci, msteer({}), yes);
@@ -1675,6 +1698,8 @@ write_cache(cache, cpath);
 	enforce_routing(uci, msteer({ source_domains: [] }), yes);
 	ok('clearing domains removes every domain object', length(count('firewall', 'domain_set')) == 0 &&
 		length(count('firewall', 'domain_mark')) == 0 && length(count('dhcp', 'domain_dns')) == 0 &&
+		length(count('firewall', 'domain_set6')) == 0 && length(count('firewall', 'domain_mark6')) == 0 &&
+		length(count('dhcp', 'domain_dns6')) == 0 &&
 		length(count('network', 'dev_lookup')) == 0 && global.MOCK_UCI.dhcp.user != null);
 
 	enforce_routing(uci, msteer({}), yes);

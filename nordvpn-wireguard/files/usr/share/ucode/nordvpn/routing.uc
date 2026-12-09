@@ -840,8 +840,9 @@ function reconcile_rules(uci, sectype, role, iface, want_nets, mkopts, key, conf
 // ('domain_dns' for steered domains, 'bypass_dns' for excluded ones) with the
 // wanted domain list (empty = remove it). dnsmasq resolves each domain (and
 // its subdomains) into the fw4 set `setname`. Returns true on change.
-function reconcile_domain_dns(uci, iface, setname, domains, role) {
+function reconcile_domain_dns(uci, iface, setname, domains, role, family) {
 	role = role || 'domain_dns';
+	family = family || '4';
 	let have = find_managed_rules(uci, 'ipset', role, iface, 'nordvpn_set', 'dhcp');
 	let changed = false;
 	for (let i = 0; i < length(have); i++) {
@@ -861,7 +862,7 @@ function reconcile_domain_dns(uci, iface, setname, domains, role) {
 		changed = true;
 	}
 	let want = { nordvpn_set: setname, name: [ setname ], domain: domains,
-		table: 'fw4', table_family: 'inet', family: '4' };
+		table: 'fw4', table_family: 'inet', family: family };
 	for (let k in want) {
 		if (sprintf('%J', uci.get('dhcp', sec, k)) != sprintf('%J', want[k])) {
 			uci.set('dhcp', sec, k, want[k]);
@@ -1298,6 +1299,21 @@ function enforce(uci, s, opts) {
 			proto: 'all', target: 'MARK', set_xmark: mark };
 	}, 'ipset', 'firewall'))
 		cf = true;
+	// The tunnel carries no IPv6, so a dual-stack client would reach a steered
+	// domain over WAN IPv6 with its real address. dnsmasq also puts the AAAA
+	// answers in an IPv6 set with the same mark; the mark's IPv6 prohibit
+	// (dev_v6, with block_ipv6) blocks it and clients fall back to IPv4.
+	let setname6 = setname + '6';
+	let dom_sets6 = length(steer_doms) ? [ setname6 ] : [];
+	if (reconcile_rules(uci, 'ipset', 'domain_set6', iface, dom_sets6, function(n) {
+		return { name: n, family: 'ipv6', match: [ 'dest_ip' ] };
+	}, 'name', 'firewall'))
+		cf = true;
+	if (reconcile_rules(uci, 'rule', 'domain_mark6', iface, dom_sets6, function(n) {
+		return { name: 'NordVPN domains IPv6 ' + iface, src: det.lan_zone, dest: '*', ipset: n, family: 'ipv6',
+			proto: 'all', target: 'MARK', set_xmark: mark };
+	}, 'ipset', 'firewall'))
+		cf = true;
 	// Retain this per-instance hint for compatibility. The transaction executor
 	// independently inventories before/after snapshots for every instance at
 	// the global reload boundary; it does not rely on this local list.
@@ -1305,6 +1321,8 @@ function enforce(uci, s, opts) {
 	if (no_domain_removed(set_domains(uci, iface, 'domain_dns'), steer_doms))
 		push(keep_sets, setname);
 	if (reconcile_domain_dns(uci, iface, setname, steer_doms))
+		cd = true;
+	if (reconcile_domain_dns(uci, iface, setname6, steer_doms, 'domain_dns6', '6'))
 		cd = true;
 
 	// 1b-ip. Destination steering: same mark, matched on the destination
@@ -1339,7 +1357,8 @@ function enforce(uci, s, opts) {
 		uci.foreach('firewall', 'rule', function(sec) {
 			if (sec[MARK] != '1' || sec.nordvpn_iface != iface)
 				return;
-			if ((sec[ROLE] == 'device_mark' || sec[ROLE] == 'domain_mark' || sec[ROLE] == 'ip_mark') && sec.set_xmark != mark) {
+			if ((sec[ROLE] == 'device_mark' || sec[ROLE] == 'domain_mark' || sec[ROLE] == 'domain_mark6' ||
+			     sec[ROLE] == 'ip_mark') && sec.set_xmark != mark) {
 				uci.set('firewall', sec['.name'], 'set_xmark', mark);
 				cf = true;
 			}
@@ -1404,7 +1423,7 @@ function enforce(uci, s, opts) {
 		let r = sec[ROLE];
 		if ((r == 'bypass_mark' || r == 'bypass_domain_mark' || r == 'bypass_ip_mark') && sec.nordvpn_iface == iface)
 			push(byp_secs, sec['.name']);
-		else if (length(byp_secs) && (r == 'device_mark' || r == 'domain_mark' || r == 'ip_mark'))
+		else if (length(byp_secs) && (r == 'device_mark' || r == 'domain_mark' || r == 'domain_mark6' || r == 'ip_mark'))
 			late = true;
 	});
 	if (late) {

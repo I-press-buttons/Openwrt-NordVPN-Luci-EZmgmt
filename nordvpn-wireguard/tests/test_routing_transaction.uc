@@ -343,6 +343,16 @@ runtime.after.dhcp.other = { '.type': 'ipset', nordvpn_managed: '1', nordvpn_ifa
 ok('global DNS refill must confirm another active instance membership too', !tx.verify_runtime(runtime, runtime.after, tables));
 writefile(dnsfile, 'no-resolv\nserver=103.86.96.100\nnftset=/example.com/4#inet#fw4#nv_nv_media_dom\nnftset=/other.example/4#inet#fw4#nv_other_byp\n');
 ok('global DNS verification accepts complete multi-instance memberships', tx.verify_runtime(runtime, runtime.after, tables));
+// Steered domains also fill an IPv6 set (family '6'); dnsmasq lists that
+// membership as 6#inet#fw4#<set>, never 4#.
+runtime.after.dhcp.domain6 = { '.type': 'ipset', nordvpn_managed: '1', nordvpn_iface: 'nv_media', nordvpn_set: 'nv_nv_media_dom6',
+	name: [ 'nv_nv_media_dom6' ], domain: [ 'example.com' ], table: 'fw4', table_family: 'inet', family: '6' };
+let both = 'no-resolv\nserver=103.86.96.100\nnftset=/example.com/4#inet#fw4#nv_nv_media_dom\nnftset=/other.example/4#inet#fw4#nv_other_byp\n';
+writefile(dnsfile, both + 'nftset=/example.com/4#inet#fw4#nv_nv_media_dom6\n');
+ok('an IPv4 membership cannot confirm an IPv6 set', !tx.verify_runtime(runtime, runtime.after, tables));
+writefile(dnsfile, both + 'nftset=/example.com/6#inet#fw4#nv_nv_media_dom6\n');
+ok('running dnsmasq config confirms IPv6 domain-to-set membership', tx.verify_runtime(runtime, runtime.after, tables));
+delete runtime.after.dhcp.domain6;
 unlink(dnsfile);
 tx.adapters.run = function(argv) {
 	let a = argv[0] == 'timeout' ? slice(argv, 2) : argv;
