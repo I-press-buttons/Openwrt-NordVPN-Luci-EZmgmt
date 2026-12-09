@@ -11,8 +11,14 @@
 
 import { readfile } from 'fs';
 const _common = require('nordvpn.common');
-const run = _common.run;
 const _clients = require('nordvpn.clients');
+
+// External command runner. Offline tests replace `adapters.run` to feed the
+// runtime state (`ubus ... dump`, `ip route`) a router would report.
+const adapters = { run: _common.run };
+function run(argv, quiet) {
+	return adapters.run(argv, quiet);
+}
 
 const MARK = 'nordvpn_managed';
 const ROLE = 'nordvpn_role';
@@ -81,6 +87,18 @@ function find_wan_zone(uci) {
 			named = sec.name;
 	});
 	return masq || named;
+}
+
+// Logical networks of the (unmanaged) firewall zone named `zone`.
+function zone_networks(uci, zone) {
+	let nets = [];
+	uci.foreach('firewall', 'zone', function(sec) {
+		if (sec.name == zone && sec[MARK] != '1') {
+			nets = as_list(sec.network);
+			return false;
+		}
+	});
+	return nets;
 }
 
 // Best-effort LAN zone: name 'lan', else a zone containing network 'lan'.
@@ -254,11 +272,27 @@ function route_cidr(sec) {
 // also covers DHCP-assigned networks and tunnels like a user WireGuard link.
 // `skip` maps interface names to ignore (the nordvpn instances themselves —
 // they all share the fixed NordLynx range).
-function local_subnets(uci, skip) {
+//
+// The uplink is never local. Every subnet listed here becomes a route in the
+// tunnel's table that is more specific than its default, so a WAN subnet, or a
+// route the upstream DHCP server pushed (classless option 121, e.g. 0.0.0.0/1
+// plus 128.0.0.0/1), would carry steered traffic past the tunnel and the kill
+// switch in cleartext. The WAN zone's networks are skipped, except the user's
+// own WireGuard links. Prefixes shorter than /8 are never a local network.
+const MIN_LOCAL_PREFIX = 8;
+function local_subnets(uci, own) {
 	let out = [];
 	let seen = {};
+	let skip = {};
+	for (let n in own)
+		skip[n] = own[n];
+	let wan = find_wan_zone(uci);
+	for (let n in (wan ? zone_networks(uci, wan) : []))
+		if (uci.get('network', n, 'proto') != 'wireguard')
+			skip[n] = true;
 	let add = function(name, addr, len) {
-		if (name == 'loopback' || skip[name] || addr == null || len == null || len < 1 || len > 30)
+		if (name == 'loopback' || skip[name] || addr == null || len == null ||
+		    len < MIN_LOCAL_PREFIX || len > 30)
 			return;
 		let ip = ip4_to_int(addr);
 		if (ip == null)
@@ -324,10 +358,15 @@ function local_subnets(uci, skip) {
 		} catch (e) {
 			data = null;
 		}
-		let dev2iface = {};
+		let dev2iface = {}, skip_dev = {};
 		for (let ifc in ((data ? data.interface : null) || [])) {
-			if (ifc.l3_device)
+			if (ifc.l3_device) {
 				dev2iface[ifc.l3_device] = ifc.interface;
+				// A device shared with a skipped interface (wan + wan6 on
+				// eth1) is skipped whichever interface claims it last.
+				if (skip[ifc.interface])
+					skip_dev[ifc.l3_device] = true;
+			}
 			for (let a in (ifc['ipv4-address'] || []))
 				add(ifc.interface, a.address, a.mask);
 		}
@@ -360,10 +399,13 @@ function local_subnets(uci, skip) {
 						dev = m[3];
 					}
 				}
-				if (!target || target == 'default' || !dev2iface[dev] || skip[dev2iface[dev]])
+				if (!target || target == 'default' || !dev2iface[dev] || skip_dev[dev] ||
+				    skip[dev2iface[dev]])
 					continue;
 				if (index(target, '/') < 0)
 					target += '/32';
+				if (int(split(target, '/')[1]) < MIN_LOCAL_PREFIX)
+					continue;
 				if (seen[target])
 					continue;
 				seen[target] = 1;
@@ -506,18 +548,6 @@ function loopback_network(uci) {
 		}
 	});
 	return found || 'loopback';
-}
-
-// Logical networks of the (unmanaged) firewall zone named `zone`.
-function zone_networks(uci, zone) {
-	let nets = [];
-	uci.foreach('firewall', 'zone', function(sec) {
-		if (sec.name == zone && sec[MARK] != '1') {
-			nets = as_list(sec.network);
-			return false;
-		}
-	});
-	return nets;
 }
 
 // The IPv4 WAN network a tunnel's endpoint must be reached through: 'wan'
@@ -1808,5 +1838,5 @@ function enforce(uci, s, opts) {
 		dns_locked: lock != null, notes: notes };
 }
 
-return { detect, enforce, find_wan_zone, find_lan_zone, count_user_routes, recommend_mtu,
+return { adapters, detect, enforce, find_wan_zone, find_lan_zone, count_user_routes, recommend_mtu,
 	rt_table_id, device_mark, device_owners, network_owners, wan_link, all_lan_owner, domain_set_name, bypass_set_name, nftset_supported };

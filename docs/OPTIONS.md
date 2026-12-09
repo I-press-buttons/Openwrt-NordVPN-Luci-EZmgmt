@@ -48,7 +48,7 @@ mode and leaves routing and firewall configuration untouched.
 | Option | Purpose and what happens under the hood |
 | --- | --- |
 | **Route all LAN traffic through the VPN** | Route every network in OpenWrt's LAN firewall zone through this tunnel's dedicated routing table. Other zones, such as guest, and traffic created by the router itself keep their normal route. Only one enabled instance can own this mode. |
-| **Steered networks** | Route only selected OpenWrt networks (such as a guest or media VLAN) into this tunnel's routing table. Local subnet routes remain reachable. |
+| **Steered networks** | Route only selected OpenWrt networks (such as a guest or media VLAN) into this tunnel's routing table. Local subnet routes remain reachable; the WAN zone's own subnets and routes do not count as local, so reach them with an excluded address. |
 | **Steered devices** | Route chosen client devices by MAC address. A DHCP address change does not change the policy. A device can be assigned to one enabled tunnel at a time. |
 | **Steered domains** | Route traffic to a domain and its subdomains through this tunnel. dnsmasq resolves the names into managed nftables sets that the firewall uses for routing. Requires `dnsmasq-full`, clients using the router for DNS, and does not catch app or browser encrypted DNS. |
 | **Steered addresses** | Route destination IPv4 addresses or CIDR networks through this tunnel using firewall sets and policy rules. This does not depend on DNS or `dnsmasq-full`. |

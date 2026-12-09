@@ -112,7 +112,11 @@ indicate an active Tor connection or an enabled rotation schedule.
   connection, and the WAN default route is never modified, so a dead tunnel
   never takes anyone else offline.
 - **Steered networks.** Only selected networks (for example a *media* or
-  *guest* VLAN) use the tunnel. Local subnets stay reachable.
+  *guest* VLAN) use the tunnel. Local subnets stay reachable. The WAN side
+  is not local: the upstream network (a modem's or hotspot's subnet) and any
+  routes its DHCP server pushes go through the tunnel too, so a hostile
+  hotspot cannot route traffic around it. Add an excluded address (for
+  example a modem's `192.168.100.1`) to reach a device out there directly.
 
   ![Routing selected networks, devices, domains and addresses with exclusions](docs/screenshots/traffic-routing.jpg)
 

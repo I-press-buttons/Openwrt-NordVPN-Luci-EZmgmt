@@ -1475,6 +1475,82 @@ write_cache(cache, cpath);
 	eq('table change: deselecting still removes only that network', lookups(), [ 'lan>101' ]);
 }
 
+// 8h. Local bypass routes never copy the uplink into the VPN table. Anything
+//     mirrored there is more specific than the tunnel's default, so a WAN
+//     subnet or a route an upstream DHCP server pushed (classless option 121,
+//     e.g. 0.0.0.0/1 + 128.0.0.0/1) would carry steered traffic past the
+//     tunnel and the kill switch in cleartext (TunnelVision).
+{
+	let st = function(over) {
+		let base = { name: 'main', enabled: true, interface: 'nordvpn', routing_table: '100',
+			auto_routing: false, killswitch: true, block_ipv6: true, vpn_dns: 'off',
+			source_networks: [ 'lan' ], source_devices: [], source_domains: [],
+			bypass_devices: [], bypass_domains: [] };
+		for (let k in over)
+			base[k] = over[k];
+		return base;
+	};
+	global.MOCK_UCI = { nordvpn: { main: { '.type': 'instance', interface: 'nordvpn', enabled: '1' } },
+		network: {
+			nordvpn: { '.type': 'interface', proto: 'wireguard', private_key: KEY, vpn_type: 'nordvpn' },
+			lan: { '.type': 'interface', proto: 'static', ipaddr: '192.168.1.1/24' },
+			wan: { '.type': 'interface', proto: 'static', ipaddr: '198.51.100.2/24' },
+			wwan: { '.type': 'interface', proto: 'dhcp' },
+			home: { '.type': 'interface', proto: 'wireguard' },
+			home_peer: { '.type': 'wireguard_home', interface: 'home', route_allowed_ips: '1',
+				allowed_ips: [ '10.44.0.0/16' ] },
+			docker: { '.type': 'interface', proto: 'none' },
+			ovpn: { '.type': 'interface', proto: 'none' } },
+		firewall: {
+			zlan: { '.type': 'zone', name: 'lan', network: [ 'lan' ] },
+			zwan: { '.type': 'zone', name: 'wan', masq: '1', network: [ 'wan', 'wwan', 'home' ] } } };
+	let dump = { interface: [
+		{ interface: 'lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '192.168.1.1', mask: 24 } ] },
+		{ interface: 'wan', l3_device: 'eth1', 'ipv4-address': [ { address: '198.51.100.2', mask: 24 } ] },
+		{ interface: 'wwan', l3_device: 'phy0-sta0', 'ipv4-address': [ { address: '100.72.9.14', mask: 10 } ] },
+		{ interface: 'home', l3_device: 'home', 'ipv4-address': [ { address: '10.44.0.2', mask: 32 } ] },
+		{ interface: 'docker', l3_device: 'docker0', 'ipv4-address': [ { address: '172.17.0.1', mask: 16 } ] },
+		{ interface: 'ovpn', l3_device: 'tun0', 'ipv4-address': [] } ] };
+	let routes = {
+		// Hostile hotspot: classless static routes pushed to the uplink.
+		static: '0.0.0.0/1 via 100.64.0.1 dev phy0-sta0 \n128.0.0.0/1 via 100.64.0.1 dev phy0-sta0 \n' +
+			'10.20.0.0/16 via 100.64.0.1 dev phy0-sta0 \n',
+		boot: '0.0.0.0/1 dev tun0 scope link \n128.0.0.0/1 dev tun0 scope link \n',
+		kernel: '192.168.1.0/24 dev br-lan scope link src 192.168.1.1 \n' +
+			'198.51.100.0/24 dev eth1 scope link src 198.51.100.2 \n' +
+			'100.64.0.0/10 dev phy0-sta0 scope link src 100.72.9.14 \n' +
+			'172.17.0.0/16 dev docker0 scope link src 172.17.0.1 \n'
+	};
+	let base_run = _routing.adapters.run;
+	_routing.adapters.run = function(argv) {
+		if (argv[0] == 'ubus' && argv[3] == 'dump')
+			return { code: 0, stdout: sprintf('%J', dump) };
+		if (argv[0] == 'ip' && argv[1] == '-4' && argv[2] == 'route' && argv[6] == 'proto')
+			return { code: 0, stdout: routes[argv[7]] || '' };
+		return base_run(argv);
+	};
+	let locals = function() {
+		let out = [];
+		for (let k, v in global.MOCK_UCI.network)
+			if (v.nordvpn_role == 'steer_local')
+				push(out, v.target);
+		return sort(out);
+	};
+	enforce_routing(cursor(), st({}));
+	_routing.adapters.run = base_run;
+	let got = locals();
+	ok('uplink: the LAN subnet stays local', index(got, '192.168.1.0/24') >= 0);
+	ok('uplink: a local bridge (docker) stays local', index(got, '172.17.0.0/16') >= 0);
+	ok('uplink: own WireGuard subnets in the WAN zone stay local', index(got, '10.44.0.0/16') >= 0);
+	ok('uplink: static WAN subnet is not mirrored', index(got, '198.51.100.0/24') < 0);
+	ok('uplink: DHCP uplink subnet is not mirrored', index(got, '100.64.0.0/10') < 0);
+	ok('uplink: pushed /1 routes are not mirrored',
+		index(got, '0.0.0.0/1') < 0 && index(got, '128.0.0.0/1') < 0);
+	ok('uplink: other pushed routes are not mirrored', index(got, '10.20.0.0/16') < 0);
+	eq('uplink: only local destinations are mirrored', got,
+		[ '10.44.0.0/16', '172.17.0.0/16', '192.168.1.0/24' ]);
+}
+
 // 9b. domain steering: dnsmasq resolves the listed domains into a stamped fw4
 //     nft set, one MARK rule gives them the instance's device mark, and the
 //     device lookup / prohibit rules route them. Needs dnsmasq nftset support.
