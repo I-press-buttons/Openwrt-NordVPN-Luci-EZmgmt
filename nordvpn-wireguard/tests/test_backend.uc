@@ -1568,6 +1568,59 @@ write_cache(cache, cpath);
 		[ '10.44.0.0/16', '172.17.0.0/16', '192.168.1.0/24' ]);
 }
 
+// 8i. Manual mode leaves routing and the firewall as they are, as the panel
+//     says. A user route that references the tunnel used to make the next
+//     save delete the kill switch, the IPv6 block and the rest; Disable and
+//     Delete (everything switched off) still release them.
+{
+	let st = function(over) {
+		let base = { name: 'main', enabled: true, interface: 'nordvpn', routing_table: '100',
+			auto_routing: false, killswitch: true, block_ipv6: true, vpn_dns: 'off',
+			source_networks: [ 'lan' ], source_devices: [], source_domains: [],
+			bypass_devices: [], bypass_domains: [] };
+		for (let k in over)
+			base[k] = over[k];
+		return base;
+	};
+	global.MOCK_UCI = { nordvpn: { main: { '.type': 'instance', interface: 'nordvpn', enabled: '1' } },
+		network: {
+			nordvpn: { '.type': 'interface', proto: 'wireguard', private_key: KEY, vpn_type: 'nordvpn' },
+			lan: { '.type': 'interface', proto: 'static', ipaddr: '192.168.1.1/24' } },
+		firewall: {
+			zlan: { '.type': 'zone', name: 'lan', network: [ 'lan' ] },
+			zwan: { '.type': 'zone', name: 'wan', masq: '1', network: [ 'wan' ] } } };
+	let roles = function(conf, role) {
+		let out = [];
+		for (let k, v in global.MOCK_UCI[conf])
+			if (v.nordvpn_role == role)
+				push(out, v);
+		return out;
+	};
+	let protections = () => [ length(roles('network', 'steer_lookup')), length(roles('network', 'steer_ks')),
+		length(roles('network', 'steer_v6')) ];
+	enforce_routing(cursor(), st({}));
+	eq('manual: protections in place before', protections(), [ 1, 1, 1 ]);
+
+	global.MOCK_UCI.network.userroute = { '.type': 'route', interface: 'nordvpn', target: '10.0.0.0/8' };
+	eq('manual: a user route referencing the tunnel is detected', detect_routing(cursor(), st({}), false).mode, 'manual');
+	let res = enforce_routing(cursor(), st({}));
+	eq('manual: protections are kept', protections(), [ 1, 1, 1 ]);
+	ok('manual: nothing is changed', !res.changed_network && !res.changed_firewall && !res.changed_dhcp);
+	ok('manual: the result says so', length(filter(res.notes, (n) => index(n, 'manual routing') >= 0)) == 1);
+	res = enforce_routing(cursor(), st({ killswitch: false }));
+	eq('manual: settings are not applied either', protections(), [ 1, 1, 1 ]);
+
+	enforce_routing(cursor(), st({ enabled: false }));
+	eq('manual: disabling still releases everything', protections(), [ 0, 0, 0 ]);
+	enforce_routing(cursor(), st({}));
+	delete global.MOCK_UCI.network.userroute;
+	enforce_routing(cursor(), st({}));
+	global.MOCK_UCI.network.userroute = { '.type': 'route', interface: 'nordvpn', target: '10.0.0.0/8' };
+	enforce_routing(cursor(), st({ killswitch: false, block_ipv6: false, source_networks: [] }));
+	eq('manual: deleting (everything off) still releases everything', protections(), [ 0, 0, 0 ]);
+	ok('manual: the user route is never touched', global.MOCK_UCI.network.userroute != null);
+}
+
 // 9b. domain steering: dnsmasq resolves the listed domains into a stamped fw4
 //     nft set, one MARK rule gives them the instance's device mark, and the
 //     device lookup / prohibit rules route them. Needs dnsmasq nftset support.

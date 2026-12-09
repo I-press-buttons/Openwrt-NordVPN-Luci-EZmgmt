@@ -616,8 +616,10 @@ handshake (`wg show latest-handshakes`) before accepting a server.
 On every apply the backend first works out which routing mode applies:
 
 - **Manual.** Your own routes or rules reference the VPN interface or its
-  table. The app then doesn't touch routing or the firewall. It only warns
-  if IPv6 could leak.
+  table. The app then doesn't touch routing or the firewall: it creates
+  nothing, and protections it set up earlier (kill switch, IPv6 block, DNS)
+  stay in place until you remove your routes or disable the instance. It
+  only warns if IPv6 could leak.
 - **Automatic** (*Route all LAN traffic*). The backend sets
   `route_allowed_ips` on the peer, creates a masquerading zone and a
   LAN → VPN forwarding, and adds the DNS override. The tunnel's default route

@@ -1126,6 +1126,20 @@ function enforce(uci, s, opts) {
 	// means "give me normal networking back" (IPv6 included); the next apply
 	// recreates everything. Missing `enabled` (test fixtures) counts as on.
 	let active = (s.enabled == null) ? true : !!s.enabled;
+	// Manual routing: the user's own routes or rules reference the tunnel. As
+	// the panel says, leave routing and the firewall as they are: create
+	// nothing, and keep what is already in place (kill switch, IPv6 block,
+	// DNS lock), whatever the stored settings say. Disable and delete still
+	// release everything: they run with the instance off or nothing routed.
+	let requested = s.auto_routing || det.exceptions || length(s.source_networks || []) > 0 ||
+		length(s.source_devices || []) > 0 || length(s.source_domains || []) > 0 ||
+		length(s.source_ips || []) > 0;
+	if (det.mode == 'manual' && active && requested) {
+		push(notes, 'manual routing detected; routing and firewall left unchanged');
+		return { interface: iface, instance: s.name, routing_policy: true, changed_network: false,
+			changed_firewall: false, changed_dhcp: false, domains_active: false, keep_sets: [],
+			dns_locked: false, notes: notes };
+	}
 	let auto = (det.mode == 'auto') && active;
 	let steer = (det.mode == 'steered') && active;
 	if (det.all_lan_owner && active)
