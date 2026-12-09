@@ -317,6 +317,11 @@ function validate_routing_table(t) {
 		return null;
 	if (t == 'local' || t == 'unspec' || full_match(t, /^0*(0|255)$/))
 		return null;
+	// The router's own main table is the default mode, not a table of its
+	// own: steering into it made every lookup match the WAN default, so the
+	// kill switch's prohibit rules never fired.
+	if (t == 'main' || full_match(t, /^0*254$/))
+		return '';
 	return t;
 }
 
@@ -328,8 +333,13 @@ const DIR_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 // are sourced by /bin/sh as root (/etc/uci-defaults at boot, /etc/hotplug.d on
 // every event), and the cache is JSON built from API data, whose strings sh
 // would expand. The cache belongs in /tmp or on user storage (/mnt, /opt, ...).
+// /var is /tmp on OpenWrt, and some of /tmp's directories are read by
+// daemons: dnsmasq loads every file in its conf-dirs (/tmp/dnsmasq.d,
+// /tmp/dnsmasq.<instance>.d) and its hosts dir, so a JSON file there stops it.
 const DIR_DENY = [ '/etc', '/bin', '/sbin', '/lib', '/lib64', '/usr', '/www',
-	'/proc', '/sys', '/dev', '/overlay', '/rom', '/boot', '/root' ];
+	'/proc', '/sys', '/dev', '/overlay', '/rom', '/boot', '/root', '/var',
+	'/tmp/dnsmasq.d', '/tmp/etc', '/tmp/hosts', '/tmp/run', '/tmp/lock', '/tmp/state',
+	'/tmp/.uci', '/tmp/resolv.conf.d', '/tmp/sysinfo', '/tmp/overlay' ];
 
 function validate_dir(d) {
 	if (d == null || d == '')
@@ -348,9 +358,14 @@ function validate_dir(d) {
 		norm = substr(norm, 0, length(norm) - 1);
 	if (norm == '')
 		return null;
+	// No empty segments either: the kernel reads '//etc' as /etc.
+	if (index(norm, '//') >= 0)
+		return null;
 	for (let p in DIR_DENY)
 		if (norm == p || index(norm + '/', p + '/') == 0)
 			return null;
+	if (match(norm, /^\/tmp\/dnsmasq\.[^\/]*\.d(\/|$)/))
+		return null;
 	return d;
 }
 

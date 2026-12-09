@@ -484,7 +484,7 @@ config instance 'main'
 	option block_ipv6 '1'            # block direct IPv6 (leak prevention)
 	option vpn_dns 'off'             # off | standard | threat | custom
 	list custom_dns '9.9.9.9'        # with vpn_dns 'custom': up to 4 IPv4 resolvers
-	option cache_dir ''              # empty = /tmp, shared by all instances; /etc, /usr, /root etc. are refused
+	option cache_dir ''              # empty = /tmp, shared by all instances; /etc, /usr, /root, /var, /tmp/dnsmasq.d etc. are refused
 	option cache_refresh_interval '21600'   # seconds, background refresh
 ```
 

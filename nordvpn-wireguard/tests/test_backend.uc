@@ -930,7 +930,24 @@ write_cache(cache, cpath);
 	eq('dir: root refused', vd('/'), null);
 	eq('dir: refused dir falls back to /tmp',
 		_cmn.cache_file_path({ cache_dir: '/etc/uci-defaults' }), '/tmp/nordvpn_servers_cache.json');
+	// The kernel collapses repeated slashes, so '//etc' is /etc.
+	eq('dir: a leading double slash cannot dodge the deny list', vd('//etc/uci-defaults'), null);
+	eq('dir: double slash refused anywhere', vd('/mnt//usb'), null);
+	// /var is /tmp on OpenWrt, and /tmp's subdirectories belong to daemons
+	// (dnsmasq reads every file in its conf-dir, /tmp/dnsmasq.d).
+	eq('dir: dnsmasq conf-dir refused', vd('/tmp/dnsmasq.d'), null);
+	eq('dir: per-instance dnsmasq conf-dir refused', vd('/tmp/dnsmasq.cfg01411c.d'), null);
+	eq('dir: /var refused', vd('/var/etc'), null);
+	eq('dir: /tmp with a trailing slash still allowed', vd('/tmp/'), '/tmp/');
+	eq('dir: dnsmasq hosts dir refused', vd('/tmp/hosts'), null);
+	eq('dir: an own directory under /tmp still allowed', vd('/tmp/nordvpn'), '/tmp/nordvpn');
 	eq('table: name ok', vt('vpn'), 'vpn');
+	// main is the router's own table: steering "into" it would make every
+	// lookup match the WAN default, so the kill switch never fired. It means
+	// the default main-table mode, like an empty table.
+	eq('table: main means the default mode', vt('main'), '');
+	eq('table: 254 means the default mode', vt('254'), '');
+	eq('table: 0254 means the default mode', vt('0254'), '');
 	eq('table: local refused', vt('local'), null);
 	eq('table: 255 refused', vt('255'), null);
 	eq('table: newline refused', vt('vpn\n100 evil'), null);
