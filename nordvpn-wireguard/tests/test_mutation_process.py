@@ -117,4 +117,4 @@ with tempfile.TemporaryDirectory(prefix='nordvpn_mutation_') as tmp:
             proc.communicate()
         # All owners are gone; remove only these test-specific stable files.
         for name in names:
-            Path('/tmp/nordvpn_operation_' + name + '.lock').unlink(missing_ok=True)
+            Path(os.environ['NORDVPN_STATE_DIR'], 'operation_' + name + '.lock').unlink(missing_ok=True)

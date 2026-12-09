@@ -90,7 +90,7 @@ config instance 'main'
 	option vpn_dns 'off'
 	# With vpn_dns 'custom': your own IPv4 resolvers (up to 4), used through the tunnel.
 	# list custom_dns '9.9.9.9'
-	# Server-list cache directory (empty = /tmp) and background refresh period.
+	# Server-list cache directory (empty = /var/run/nordvpn) and background refresh period.
 	# System trees (/etc, /usr, /root, ...) are refused and fall back to /tmp.
 	option cache_dir ''
 	option cache_refresh_interval '21600'

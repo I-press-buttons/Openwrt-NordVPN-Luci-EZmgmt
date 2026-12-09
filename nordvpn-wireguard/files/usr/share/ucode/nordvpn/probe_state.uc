@@ -5,7 +5,7 @@
 import { readfile } from 'fs';
 const c = require('nordvpn.common');
 const LIMIT = 16;
-const PATH = '/tmp/nordvpn_probe_cache.json';
+const PATH = c.STATE_DIR + '/probe_cache.json';
 
 function create(adapters) {
 	let a = adapters || {};

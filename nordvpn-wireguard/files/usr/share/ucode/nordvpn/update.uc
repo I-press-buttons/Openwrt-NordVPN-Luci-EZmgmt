@@ -5,8 +5,8 @@
 import { readfile, stat, unlink, rmdir, mkdtemp } from 'fs';
 const c = require('nordvpn.common');
 const BASE = 'https://github.com/I-press-buttons/Openwrt-NordVPN-Luci-EZmgmt/releases';
-const STATUS = '/tmp/nordvpn_update.json';
-const LOCK = '/tmp/nordvpn_update.lock';
+const STATUS = c.STATE_DIR + '/update.json';
+const LOCK = c.STATE_DIR + '/update.lock';
 const PACKAGES = [ 'nordvpn-wireguard', 'luci-app-nordvpn' ];
 
 function version(value) {

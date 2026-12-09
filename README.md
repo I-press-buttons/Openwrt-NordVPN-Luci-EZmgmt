@@ -484,7 +484,7 @@ config instance 'main'
 	option block_ipv6 '1'            # block direct IPv6 (leak prevention)
 	option vpn_dns 'off'             # off | standard | threat | custom
 	list custom_dns '9.9.9.9'        # with vpn_dns 'custom': up to 4 IPv4 resolvers
-	option cache_dir ''              # empty = /tmp, shared by all instances; /etc, /usr, /root, /var, /tmp/dnsmasq.d etc. are refused
+	option cache_dir ''              # empty = /var/run/nordvpn (RAM), shared by all instances; /etc, /usr, /root, /var, /tmp/dnsmasq.d etc. are refused
 	option cache_refresh_interval '21600'   # seconds, background refresh
 ```
 
@@ -590,8 +590,8 @@ handshake (`wg show latest-handshakes`) before accepting a server.
   The smaller pools may have only one server in a location, and then there
   is nothing to rotate to.
 - **Scheduling.** The rotation clock is saved in
-  `/tmp/nordvpn_rotate_state.json`, so a daemon restart neither resets the
-  schedule nor triggers an extra rotation.
+  `/var/run/nordvpn/rotate_state.json`, so a daemon restart neither resets
+  the schedule nor triggers an extra rotation.
 
 </details>
 
@@ -726,8 +726,8 @@ after 2 min, then 4, 8 and so on, up to the interval. **Refresh server list**
 in the UI runs the same worker on demand. Cache writes are atomic and
 locked, and a failed refresh keeps the previous cache.
 
-The last 50 events per instance are kept in `/tmp/nordvpn_events*.json` and
-are cleared on reboot.
+The last 50 events per instance are kept in `/var/run/nordvpn/events*.json`
+and are cleared on reboot.
 
 </details>
 

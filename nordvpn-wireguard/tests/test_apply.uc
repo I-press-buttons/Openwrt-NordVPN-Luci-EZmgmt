@@ -544,7 +544,7 @@ const DEAD_PID = 1073741824;
 	eq('the rotation job states its ceiling', st.max_runtime, 300);
 	ok('the rotation job released the lock', execution_available());
 	unlink(APPLY_STATUS_FILE);
-	unlink('/tmp/nordvpn_events.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/events.json');
 }
 
 // netifd hints for a tunnel that never came up

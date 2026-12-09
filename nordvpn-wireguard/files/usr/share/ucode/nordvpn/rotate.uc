@@ -32,22 +32,22 @@ const current_key = _apply.current_key,
       restore_wan_default = _apply.restore_wan_default;
 const record_event = require('nordvpn.history').record_event;
 
-const ROTATE_STATE = '/tmp/nordvpn_rotate_state.json';
-const ROTATE_STATE_LOCK = '/tmp/nordvpn_rotate_state.lock';
+const ROTATE_STATE = _common.STATE_DIR + '/rotate_state.json';
+const ROTATE_STATE_LOCK = _common.STATE_DIR + '/rotate_state.lock';
 
 const validate_instance = _common.validate_instance;
 
-// Per-instance state/lock paths. The 'main' instance keeps the historical
-// filenames so upgrades do not reset the persisted rotation clock.
+// Per-instance state/lock paths in the state directory. Moving them there
+// from /tmp reset the rotation clock once, as a reboot does.
 function state_path(instance) {
 	let n = validate_instance(instance) || 'main';
-	return (n == 'main') ? ROTATE_STATE : '/tmp/nordvpn_rotate_state_' + n + '.json';
+	return (n == 'main') ? ROTATE_STATE : _common.STATE_DIR + '/rotate_state_' + n + '.json';
 }
 
 function state_lock_path(instance) {
 	let n = validate_instance(instance) || 'main';
 	return (n == 'main') ? ROTATE_STATE_LOCK :
-		'/tmp/nordvpn_rotate_state_' + n + '.lock';
+		_common.STATE_DIR + '/rotate_state_' + n + '.lock';
 }
 
 // Fisher-Yates shuffle (in a copy). Exported for testing.

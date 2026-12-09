@@ -39,13 +39,13 @@ start/status.
 ## Ownership, publication and freshness
 
 Probes reuse `nordvpn.jobs` with a separate slot at
-`/tmp/nordvpn_probe_job.json`. A probe cannot occupy the tunnel/cache-refresh
+`/var/run/nordvpn/probe_job.json`. A probe cannot occupy the tunnel/cache-refresh
 execution slots. Reservation precedes spawn, workers claim the exact ID, and
 terminal job metadata is published while execution ownership is held. Job
 history contains completion metadata only, with no provider payload or keys.
 `jobs.peek()` supplies read-only status without recovering abandoned records.
 
-The atomic `/tmp/nordvpn_probe_cache.json` journal holds at most 16 latest
+The atomic `/var/run/nordvpn/probe_cache.json` journal holds at most 16 latest
 per-instance observations and 32 generation entries. Its advisory lock
 serializes mutation invalidation and worker publication. Versions are unique
 kernel UUIDs; an evicted version must be initialized with a new UUID before a

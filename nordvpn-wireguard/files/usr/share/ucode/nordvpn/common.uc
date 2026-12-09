@@ -9,7 +9,7 @@
 
 'use strict';
 
-import { open, stat, unlink, rename, popen, readfile } from 'fs';
+import { open, stat, lstat, mkdir, chmod, unlink, rename, popen, readfile } from 'fs';
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -28,14 +28,46 @@ const DEFAULT_PORT = 51820;
 const DEFAULT_KEEPALIVE = 25;
 const FIXED_ADDRESS = '10.5.0.2/16';
 
+// Runtime state, locks and job records live in a directory only the service
+// (root on the router) can write. In world-writable /tmp any local account
+// could pre-create a lock or a fixed temp name and block every change, or
+// plant a state file that root later trusted. NORDVPN_STATE_DIR moves it for
+// the offline tests, which run as a normal user.
+const STATE_DIR = getenv('NORDVPN_STATE_DIR') || '/var/run/nordvpn';
+
+// Create `dir` (default STATE_DIR) as a private directory, or tighten one
+// that exists. False when the path is not a directory of ours (a symlink, a
+// file, another owner): then there is nowhere safe to write.
+function ensure_state_dir(dir) {
+	dir = dir || STATE_DIR;
+	let st = lstat(dir);
+	if (!st) {
+		mkdir(dir, 0o700);
+		st = lstat(dir);
+	}
+	let me = stat('/proc/self');
+	if (!st || st.type != 'directory' || !me || st.uid != me.uid)
+		return false;
+	if (st.mode != 0o700 && !chmod(dir, 0o700))
+		return false;
+	return true;
+}
+
+function state_path(name) {
+	ensure_state_dir();
+	return STATE_DIR + '/' + name;
+}
+
+ensure_state_dir();
+
 const CACHE_FILENAME = 'nordvpn_servers_cache.json';
-const DEFAULT_CACHE_DIR = '/tmp';
-const FETCH_STATUS_FILE = '/tmp/nordvpn_fetch_status.json';
-const CACHE_LOCK_FILE = '/tmp/nordvpn_cache.lock';
+const DEFAULT_CACHE_DIR = STATE_DIR;
+const FETCH_STATUS_FILE = STATE_DIR + '/fetch_status.json';
+const CACHE_LOCK_FILE = STATE_DIR + '/cache.lock';
 // Progress/outcome of the detached apply worker, polled by the UI — same
 // runtime-file convention as the cache fetch status above.
-const APPLY_STATUS_FILE = '/tmp/nordvpn_apply_status.json';
-const APPLY_LOCK_FILE = '/tmp/nordvpn_apply.lock';
+const APPLY_STATUS_FILE = STATE_DIR + '/apply_status.json';
+const APPLY_LOCK_FILE = STATE_DIR + '/apply.lock';
 const CACHE_MAX_AGE = 86400;          // 24h staleness threshold
 const CACHE_SCHEMA_VERSION = 1;
 const PAGE_SIZE = 250;
@@ -635,7 +667,7 @@ function load_settings(uci, instance) {
 }
 
 // Resolve the cache file path from the configured directory, falling back to
-// /tmp when the directory is missing or invalid.
+// the state directory when it is empty or invalid.
 function cache_file_path(settings) {
 	let dir = validate_dir(settings ? settings.cache_dir : '');
 	if (!dir || dir == '')
@@ -687,6 +719,7 @@ function atomic_write(path, data, adapters) {
 	let a = adapters || {}, create = a.open || open;
 	let replace = a.rename || rename, remove = a.unlink || unlink;
 	let fh = null, tmp = null;
+	ensure_state_dir();
 	try {
 		for (let n = 0; n < 100; n++) {
 			tmp = path + '.tmp.' + self_pid() + '.' + n;
@@ -749,6 +782,7 @@ function acquire_lock(path, max_age) {
 let held_locks = [];
 
 function acquire_advisory(path) {
+	ensure_state_dir();
 	let fh = open(path, 'ae', 0600);
 	if (!fh)
 		return null;
@@ -805,7 +839,7 @@ function release_lock(token) {
 // files. Upgrade with old workers stopped; old/new coordinators cannot coexist.
 function tunnel_lock_path(instance) {
 	let n = validate_instance(instance) || 'main';
-	return '/tmp/nordvpn_operation_' + n + '.lock';
+	return STATE_DIR + '/operation_' + n + '.lock';
 }
 
 // Single-quote a value for safe inclusion in a /bin/sh command line.
@@ -862,6 +896,7 @@ function invalid_steering(uci, name) {
 return {
 	VERSION, API_BASE, CREDS_URL, SERVERS_URL, IP_INSIGHTS_URL,
 	DEFAULT_INTERFACE, DEFAULT_PORT, DEFAULT_KEEPALIVE, FIXED_ADDRESS,
+	STATE_DIR, ensure_state_dir, state_path,
 	CACHE_FILENAME, DEFAULT_CACHE_DIR, FETCH_STATUS_FILE, CACHE_LOCK_FILE,
 	APPLY_STATUS_FILE, APPLY_LOCK_FILE, APPLY_MAX_RUNTIME, JOB_MAX_RUNTIME_CAP,
 	CACHE_MAX_AGE, CACHE_SCHEMA_VERSION, PAGE_SIZE, MAX_PAGES,

@@ -8,7 +8,7 @@ recovery, service credential migration, and the first-boot UCI migration.
 
 1. Acquire affected instance names in lexical order, deduplicated. Failed
    multi-instance acquisition releases every acquired descriptor before retry.
-2. Acquire `/tmp/nordvpn_configuration.lock` for configuration reads, writes,
+2. Acquire `/var/run/nordvpn/configuration.lock` for configuration reads, writes,
    commits, routing-table registration/removal and corresponding reloads.
    Open a new UCI cursor **after** acquiring this lock. Never commit a cursor
    retained from an earlier configuration scope.
@@ -16,7 +16,7 @@ recovery, service credential migration, and the first-boot UCI migration.
    Retain instance ownership until connection verification/rollback finishes.
    Release ownership on both normal and exceptional exits.
 
-Instance files are `/tmp/nordvpn_operation_<instance>.lock`. They use
+Instance files are `/var/run/nordvpn/operation_<instance>.lock`. They use
 `fs.open(path, 'ae', 0600)` and `file.lock('xn')`: nonblocking exclusive
 `flock`, with close-on-exec descriptors. Release closes the owning descriptor;
 **never unlink these files while the backend is running**. File timestamps,

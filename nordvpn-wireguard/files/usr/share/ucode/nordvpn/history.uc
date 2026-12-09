@@ -32,7 +32,7 @@ const EVENT_FIELDS = [ 'server', 'from', 'reason', 'error', 'detail' ];
 
 function history_path(instance) {
 	let n = validate_instance(instance) || 'main';
-	return (n == 'main') ? '/tmp/nordvpn_events.json' : '/tmp/nordvpn_events_' + n + '.json';
+	return (n == 'main') ? _common.STATE_DIR + '/events.json' : _common.STATE_DIR + '/events_' + n + '.json';
 }
 
 function history_lock_path(instance) {

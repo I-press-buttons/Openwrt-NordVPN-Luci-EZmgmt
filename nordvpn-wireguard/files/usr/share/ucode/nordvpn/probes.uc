@@ -71,7 +71,7 @@ function insights(iface) {
 
 function create(adapters) {
 	let a = adapters || {}, store = a.store || state.store;
-	let slot = a.slot || jobs.create('/tmp/nordvpn_probe_job.json');
+	let slot = a.slot || jobs.create(c.STATE_DIR + '/probe_job.json');
 	let clock = a.clock || time, mono = a.uptime || uptime;
 	let snapshot = a.context || function(name, data) { return context(cursor(), name, store.version(data, name)); };
 	let request = a.insights || insights;

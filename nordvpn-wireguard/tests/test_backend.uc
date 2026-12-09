@@ -196,7 +196,7 @@ write_cache(cache, cpath);
 // 6b. rotation state persistence: the daemon's attempt clock survives a restart
 //     and neither writer clobbers the other's timestamp.
 {
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 	eq('last_attempt 0 when no state', _rotate.last_attempt_ts(), 0);
 	_rotate.mark_attempt(1000);
 	eq('last_attempt persisted', _rotate.last_attempt_ts(), 1000);
@@ -205,7 +205,7 @@ write_cache(cache, cpath);
 	eq('record merged last_success', _rotate.read_state().last_success, 2000);
 	_rotate.mark_attempt(3000);
 	eq('mark_attempt keeps last_success', _rotate.read_state().last_success, 2000);
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 }
 
 // 6c. unified locations: parsing in load_settings + the shared candidate set.
@@ -480,20 +480,20 @@ write_cache(cache, cpath);
 	// Watchdog keys live in the same per-instance rotate state: a recovery
 	// result persists last_recover + an incremented recover_fails without
 	// clobbering the rotation clock.
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 	_rotate.mark_attempt(1000);
 	_rotate.record({ degraded_since: 2000 });
 	_rotate.record({ last_recover: 3000, recover_fails: 1 });
 	let st8 = _rotate.read_state();
 	eq('watchdog: recovery keys persisted', [ st8.last_recover, st8.recover_fails, st8.degraded_since ], [ 3000, 1, 2000 ]);
 	eq('watchdog: rotation clock untouched', _rotate.last_attempt_ts(), 1000);
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 
 	// Concurrent record() calls must serialize the read-modify-write cycle.
 	// Capture the parent snapshot before the child starts; without a state lock
 	// the parent overwrites the child's field from that stale snapshot.
-	let state_path = '/tmp/nordvpn_rotate_state.json';
-	let state_lock_path = '/tmp/nordvpn_rotate_state.lock';
+	let state_path = getenv('NORDVPN_STATE_DIR') + '/rotate_state.json';
+	let state_lock_path = getenv('NORDVPN_STATE_DIR') + '/rotate_state.lock';
 	let child_script = '/tmp/nordvpn_record_child.uc';
 	unlink(state_path);
 	unlink(state_lock_path);
@@ -896,14 +896,14 @@ write_cache(cache, cpath);
 	eq('legacy settings section listed', list_instances(uci), [ 'main' ]);
 
 	// Rotation state files are isolated per instance ('main' keeps the old path).
-	unlink('/tmp/nordvpn_rotate_state.json');
-	unlink('/tmp/nordvpn_rotate_state_media.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state_media.json');
 	_rotate.mark_attempt(1000);
 	_rotate.mark_attempt(2000, 'media');
 	eq('main rotate state isolated', _rotate.last_attempt_ts(), 1000);
 	eq('media rotate state isolated', _rotate.last_attempt_ts('media'), 2000);
-	unlink('/tmp/nordvpn_rotate_state.json');
-	unlink('/tmp/nordvpn_rotate_state_media.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state_media.json');
 
 	// Status is per instance and reports its name.
 	global.MOCK_UCI = { nordvpn: {
@@ -928,8 +928,8 @@ write_cache(cache, cpath);
 	eq('dir: trailing slash still refused', vd('/usr/'), null);
 	eq('dir: prefix is by path segment', vd('/etcetera'), '/etcetera');
 	eq('dir: root refused', vd('/'), null);
-	eq('dir: refused dir falls back to /tmp',
-		_cmn.cache_file_path({ cache_dir: '/etc/uci-defaults' }), '/tmp/nordvpn_servers_cache.json');
+	eq('dir: refused dir falls back to the state dir',
+		_cmn.cache_file_path({ cache_dir: '/etc/uci-defaults' }), getenv('NORDVPN_STATE_DIR') + '/nordvpn_servers_cache.json');
 	// The kernel collapses repeated slashes, so '//etc' is /etc.
 	eq('dir: a leading double slash cannot dodge the deny list', vd('//etc/uci-defaults'), null);
 	eq('dir: double slash refused anywhere', vd('/mnt//usb'), null);
@@ -1939,7 +1939,7 @@ write_cache(cache, cpath);
 	eq('history: file stays capped', length(_history.read_events(inst)), _cmn.HISTORY_MAX);
 	_history.clear_events(inst);
 	eq('history: cleared', _history.read_events(inst), []);
-	eq('history: main keeps the historical path', _history.history_path(null), '/tmp/nordvpn_events.json');
+	eq('history: main uses events.json in the state dir', _history.history_path(null), getenv('NORDVPN_STATE_DIR') + '/events.json');
 
 	// Outcome -> event mapping for rotation and apply.
 	eq('rot event: success', _rotate.rotation_event({ ok: true, server: 'b', from: 'a' }, 'watchdog'),
@@ -2366,7 +2366,7 @@ write_cache(cache, cpath);
 // 13. Refresh status: a 'running' record whose worker is gone must not lock
 //     the refresh button (and every new refresh) forever.
 {
-	let FETCH_STATUS = '/tmp/nordvpn_fetch_status.json';
+	let FETCH_STATUS = getenv('NORDVPN_STATE_DIR') + '/fetch_status.json';
 	let now = time();
 	ok('fetch: a fresh running record is running', _cache.fetch_running({ state: 'running',
 		updated_at_epoch: now, pid: _cmn.self_pid() }, now) == true);
