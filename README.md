@@ -112,7 +112,11 @@ indicate an active Tor connection or an enabled rotation schedule.
   connection, and the WAN default route is never modified, so a dead tunnel
   never takes anyone else offline.
 - **Steered networks.** Only selected networks (for example a *media* or
-  *guest* VLAN) use the tunnel. Local subnets stay reachable.
+  *guest* VLAN) use the tunnel. Local subnets stay reachable. The WAN side
+  is not local: the upstream network (a modem's or hotspot's subnet) and any
+  routes its DHCP server pushes go through the tunnel too, so a hostile
+  hotspot cannot route traffic around it. Add an excluded address (for
+  example a modem's `192.168.100.1`) to reach a device out there directly.
 
   ![Routing selected networks, devices, domains and addresses with exclusions](docs/screenshots/traffic-routing.jpg)
 
@@ -480,7 +484,7 @@ config instance 'main'
 	option block_ipv6 '1'            # block direct IPv6 (leak prevention)
 	option vpn_dns 'off'             # off | standard | threat | custom
 	list custom_dns '9.9.9.9'        # with vpn_dns 'custom': up to 4 IPv4 resolvers
-	option cache_dir ''              # empty = /tmp, shared by all instances; /etc, /usr, /root etc. are refused
+	option cache_dir ''              # empty = /var/run/nordvpn (RAM), shared by all instances; /etc, /usr, /root, /var, /tmp/dnsmasq.d etc. are refused
 	option cache_refresh_interval '21600'   # seconds, background refresh
 ```
 
@@ -554,7 +558,10 @@ It also reports `enabled`, `fixed` (a server is pinned), `rotation.next_run`,
 and, while the tunnel is up, `uptime` and `transfer`.
 
 Access is gated by the `luci-app-nordvpn` ACL. A read-only LuCI account can't
-call the write methods.
+call the write methods. The ACL grants only the methods the page uses; the
+synchronous `apply`, `rotate_now` and `external_ip`, which hold rpcd (and so
+all of LuCI) for seconds to minutes, and `status` and `clear_credentials`
+stay available to root through `ubus call`.
 
 </details>
 
@@ -583,8 +590,8 @@ handshake (`wg show latest-handshakes`) before accepting a server.
   The smaller pools may have only one server in a location, and then there
   is nothing to rotate to.
 - **Scheduling.** The rotation clock is saved in
-  `/tmp/nordvpn_rotate_state.json`, so a daemon restart neither resets the
-  schedule nor triggers an extra rotation.
+  `/var/run/nordvpn/rotate_state.json`, so a daemon restart neither resets
+  the schedule nor triggers an extra rotation.
 
 </details>
 
@@ -612,8 +619,10 @@ handshake (`wg show latest-handshakes`) before accepting a server.
 On every apply the backend first works out which routing mode applies:
 
 - **Manual.** Your own routes or rules reference the VPN interface or its
-  table. The app then doesn't touch routing or the firewall. It only warns
-  if IPv6 could leak.
+  table. The app then doesn't touch routing or the firewall: it creates
+  nothing, and protections it set up earlier (kill switch, IPv6 block, DNS)
+  stay in place until you remove your routes or disable the instance. It
+  only warns if IPv6 could leak.
 - **Automatic** (*Route all LAN traffic*). The backend sets
   `route_allowed_ips` on the peer, creates a masquerading zone and a
   LAN → VPN forwarding, and adds the DNS override. The tunnel's default route
@@ -649,13 +658,21 @@ On every apply the backend first works out which routing mode applies:
       `/etc/config/dhcp`.
     - One MARK rule gives LAN traffic to those addresses the device mark.
     - This needs `dnsmasq-full`; without it nothing is created and the page
-      warns. It's IPv4 only, at most 64 domains per instance, and only works
-      for clients that use the router's DNS (DNS-over-HTTPS bypasses it).
-    - A firewall reload empties the set. After its own changes the backend
-      puts the addresses back (unless a domain was removed from the list)
-      and reloads dnsmasq, which only restarts it when its config changed;
-      after anyone else's reload the set refills as clients look the names
-      up again.
+      warns. At most 64 domains per instance, and it only works for clients
+      that use the router's DNS (DNS-over-HTTPS bypasses it).
+    - The tunnel carries IPv4 only. The domains' IPv6 addresses go into a
+      second set (`nv_<interface>_dom6`) with the same mark, so with *Block
+      IPv6* on, the mark's IPv6 prohibit rule stops a dual-stack client from
+      reaching a steered site over WAN IPv6, and it falls back to IPv4
+      through the tunnel. With *Block IPv6* off, that IPv6 traffic uses the
+      normal WAN route.
+    - A firewall reload empties the sets. After its own changes the backend
+      puts the IPv4 addresses back (unless a domain was removed from the
+      list) and reloads dnsmasq, which only restarts it when its config
+      changed; after anyone else's reload, and for IPv6 always, the sets
+      refill as clients look the names up again. Until a client does, its
+      traffic to an address it still has cached is not marked and uses the
+      normal WAN route.
 
   - **NordVPN DNS:** an fw4 DNAT per steered device (by MAC) and per local
     subnet of each steered network sends their port-53 traffic to the
@@ -673,7 +690,14 @@ On every apply the backend first works out which routing mode applies:
   table's id, `0xfe000000`, as their mark. One `mark … lookup main` rule per
   family at priority 18000 comes before every steering and prohibit rule,
   so excluded traffic skips the tunnel and the kill switch and keeps its
-  IPv6. With *Route all LAN traffic* they rely on its LAN-zone steering
+  IPv6.
+
+  An excluded domain excludes its **addresses**, for every client. A site
+  behind a shared CDN (Cloudflare, Akamai, Fastly and the like) shares those
+  addresses with many unrelated sites, so excluding it also sends every
+  client's traffic to those other sites over the normal WAN route, with your
+  real IP. The set keeps an address until the next firewall reload. Prefer
+  excluding a device, or a domain with its own addresses. With *Route all LAN traffic* they rely on its LAN-zone steering
   described under *Automatic*: its kill switch is a set of `prohibit` rules
   that the exception rule comes before.
 
@@ -702,8 +726,8 @@ after 2 min, then 4, 8 and so on, up to the interval. **Refresh server list**
 in the UI runs the same worker on demand. Cache writes are atomic and
 locked, and a failed refresh keeps the previous cache.
 
-The last 50 events per instance are kept in `/tmp/nordvpn_events*.json` and
-are cleared on reboot.
+The last 50 events per instance are kept in `/var/run/nordvpn/events*.json`
+and are cleared on reboot.
 
 </details>
 

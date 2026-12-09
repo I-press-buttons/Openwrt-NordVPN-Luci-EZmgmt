@@ -229,13 +229,13 @@ eq('unconfigured legacy caller needs no runtime collection', [ commands, global.
 // instances (enabled remains an administrative flag, separate from live state).
 fixture(1, false);
 const rotate = require('nordvpn.rotate');
-let saved_state = readfile('/tmp/nordvpn_rotate_state.json');
+let saved_state = readfile(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 rotate.record({ probe_server: 'server0', probe_fails: c.PROBE_FAIL_THRESHOLD }, 'main');
 global.MOCK_UCI.nordvpn.main.egress_probe = '1';
 for (let method in [ 'overview', 'instances' ]) {
 	let result = rpc[method].call().instances[0];
 	eq(method + ': disabled flag and no-egress folding preserved', [ result.enabled, result.state ], [ false, 'no_egress' ]);
 }
-if (saved_state == null) unlink('/tmp/nordvpn_rotate_state.json');
-else writefile('/tmp/nordvpn_rotate_state.json', saved_state);
+if (saved_state == null) unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
+else writefile(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json', saved_state);
 exit(fails ? 1 : 0);

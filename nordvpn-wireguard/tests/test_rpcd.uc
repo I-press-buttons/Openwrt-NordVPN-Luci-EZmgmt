@@ -518,7 +518,7 @@ ok('main network interface removed', global.MOCK_UCI.network.nordvpn == null);
 
 // history: events recorded by the write methods, newest first; egress report
 {
-	unlink('/tmp/nordvpn_events.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/events.json');
 	global.MOCK_UCI = { nordvpn: { main: { '.type': 'instance', interface: 'nordvpn', cache_dir: cdir, enabled: '1' } },
 		network: { nordvpn: { '.type': 'interface', private_key: KEY, vpn_type: 'nordvpn' } } };
 	global.MOCK_UBUS = {};
@@ -534,7 +534,7 @@ ok('main network interface removed', global.MOCK_UCI.network.nordvpn == null);
 	global.MOCK_UCI.nordvpn.main.egress_probe = '1';
 	let eg = m.status.call({}).egress;
 	eq('status: egress report on, not yet checked', [ eg.enabled, eg.ok ], [ true, null ]);
-	unlink('/tmp/nordvpn_events.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/events.json');
 }
 
 printf('\n%s\n', fails ? ('FAILURES: ' + fails) : 'ALL RPCD TESTS PASSED');

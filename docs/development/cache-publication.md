@@ -1,7 +1,7 @@
 # Server cache refresh publication
 
 The shared server refresh has its own `nordvpn.jobs` execution slot at
-`/tmp/nordvpn_fetch_status.json`, independent of tunnel apply/rotation jobs and
+`/var/run/nordvpn/fetch_status.json`, independent of tunnel apply/rotation jobs and
 the package updater. RPC reserves queued status before detached spawn; the
 scheduler reserves before `uloop.task`; a manual cache CLI reserves itself.
 Workers claim the exact reservation ID and cache path. Busy callers cannot

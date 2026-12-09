@@ -11,8 +11,14 @@
 
 import { readfile } from 'fs';
 const _common = require('nordvpn.common');
-const run = _common.run;
 const _clients = require('nordvpn.clients');
+
+// External command runner. Offline tests replace `adapters.run` to feed the
+// runtime state (`ubus ... dump`, `ip route`) a router would report.
+const adapters = { run: _common.run };
+function run(argv, quiet) {
+	return adapters.run(argv, quiet);
+}
 
 const MARK = 'nordvpn_managed';
 const ROLE = 'nordvpn_role';
@@ -81,6 +87,18 @@ function find_wan_zone(uci) {
 			named = sec.name;
 	});
 	return masq || named;
+}
+
+// Logical networks of the (unmanaged) firewall zone named `zone`.
+function zone_networks(uci, zone) {
+	let nets = [];
+	uci.foreach('firewall', 'zone', function(sec) {
+		if (sec.name == zone && sec[MARK] != '1') {
+			nets = as_list(sec.network);
+			return false;
+		}
+	});
+	return nets;
 }
 
 // Best-effort LAN zone: name 'lan', else a zone containing network 'lan'.
@@ -254,11 +272,27 @@ function route_cidr(sec) {
 // also covers DHCP-assigned networks and tunnels like a user WireGuard link.
 // `skip` maps interface names to ignore (the nordvpn instances themselves —
 // they all share the fixed NordLynx range).
-function local_subnets(uci, skip) {
+//
+// The uplink is never local. Every subnet listed here becomes a route in the
+// tunnel's table that is more specific than its default, so a WAN subnet, or a
+// route the upstream DHCP server pushed (classless option 121, e.g. 0.0.0.0/1
+// plus 128.0.0.0/1), would carry steered traffic past the tunnel and the kill
+// switch in cleartext. The WAN zone's networks are skipped, except the user's
+// own WireGuard links. Prefixes shorter than /8 are never a local network.
+const MIN_LOCAL_PREFIX = 8;
+function local_subnets(uci, own) {
 	let out = [];
 	let seen = {};
+	let skip = {};
+	for (let n in own)
+		skip[n] = own[n];
+	let wan = find_wan_zone(uci);
+	for (let n in (wan ? zone_networks(uci, wan) : []))
+		if (uci.get('network', n, 'proto') != 'wireguard')
+			skip[n] = true;
 	let add = function(name, addr, len) {
-		if (name == 'loopback' || skip[name] || addr == null || len == null || len < 1 || len > 30)
+		if (name == 'loopback' || skip[name] || addr == null || len == null ||
+		    len < MIN_LOCAL_PREFIX || len > 30)
 			return;
 		let ip = ip4_to_int(addr);
 		if (ip == null)
@@ -324,10 +358,15 @@ function local_subnets(uci, skip) {
 		} catch (e) {
 			data = null;
 		}
-		let dev2iface = {};
+		let dev2iface = {}, skip_dev = {};
 		for (let ifc in ((data ? data.interface : null) || [])) {
-			if (ifc.l3_device)
+			if (ifc.l3_device) {
 				dev2iface[ifc.l3_device] = ifc.interface;
+				// A device shared with a skipped interface (wan + wan6 on
+				// eth1) is skipped whichever interface claims it last.
+				if (skip[ifc.interface])
+					skip_dev[ifc.l3_device] = true;
+			}
 			for (let a in (ifc['ipv4-address'] || []))
 				add(ifc.interface, a.address, a.mask);
 		}
@@ -360,10 +399,13 @@ function local_subnets(uci, skip) {
 						dev = m[3];
 					}
 				}
-				if (!target || target == 'default' || !dev2iface[dev] || skip[dev2iface[dev]])
+				if (!target || target == 'default' || !dev2iface[dev] || skip_dev[dev] ||
+				    skip[dev2iface[dev]])
 					continue;
 				if (index(target, '/') < 0)
 					target += '/32';
+				if (int(split(target, '/')[1]) < MIN_LOCAL_PREFIX)
+					continue;
 				if (seen[target])
 					continue;
 				seen[target] = 1;
@@ -506,18 +548,6 @@ function loopback_network(uci) {
 		}
 	});
 	return found || 'loopback';
-}
-
-// Logical networks of the (unmanaged) firewall zone named `zone`.
-function zone_networks(uci, zone) {
-	let nets = [];
-	uci.foreach('firewall', 'zone', function(sec) {
-		if (sec.name == zone && sec[MARK] != '1') {
-			nets = as_list(sec.network);
-			return false;
-		}
-	});
-	return nets;
 }
 
 // The IPv4 WAN network a tunnel's endpoint must be reached through: 'wan'
@@ -810,8 +840,9 @@ function reconcile_rules(uci, sectype, role, iface, want_nets, mkopts, key, conf
 // ('domain_dns' for steered domains, 'bypass_dns' for excluded ones) with the
 // wanted domain list (empty = remove it). dnsmasq resolves each domain (and
 // its subdomains) into the fw4 set `setname`. Returns true on change.
-function reconcile_domain_dns(uci, iface, setname, domains, role) {
+function reconcile_domain_dns(uci, iface, setname, domains, role, family) {
 	role = role || 'domain_dns';
+	family = family || '4';
 	let have = find_managed_rules(uci, 'ipset', role, iface, 'nordvpn_set', 'dhcp');
 	let changed = false;
 	for (let i = 0; i < length(have); i++) {
@@ -831,7 +862,7 @@ function reconcile_domain_dns(uci, iface, setname, domains, role) {
 		changed = true;
 	}
 	let want = { nordvpn_set: setname, name: [ setname ], domain: domains,
-		table: 'fw4', table_family: 'inet', family: '4' };
+		table: 'fw4', table_family: 'inet', family: family };
 	for (let k in want) {
 		if (sprintf('%J', uci.get('dhcp', sec, k)) != sprintf('%J', want[k])) {
 			uci.set('dhcp', sec, k, want[k]);
@@ -1095,6 +1126,20 @@ function enforce(uci, s, opts) {
 	// means "give me normal networking back" (IPv6 included); the next apply
 	// recreates everything. Missing `enabled` (test fixtures) counts as on.
 	let active = (s.enabled == null) ? true : !!s.enabled;
+	// Manual routing: the user's own routes or rules reference the tunnel. As
+	// the panel says, leave routing and the firewall as they are: create
+	// nothing, and keep what is already in place (kill switch, IPv6 block,
+	// DNS lock), whatever the stored settings say. Disable and delete still
+	// release everything: they run with the instance off or nothing routed.
+	let requested = s.auto_routing || det.exceptions || length(s.source_networks || []) > 0 ||
+		length(s.source_devices || []) > 0 || length(s.source_domains || []) > 0 ||
+		length(s.source_ips || []) > 0;
+	if (det.mode == 'manual' && active && requested) {
+		push(notes, 'manual routing detected; routing and firewall left unchanged');
+		return { interface: iface, instance: s.name, routing_policy: true, changed_network: false,
+			changed_firewall: false, changed_dhcp: false, domains_active: false, keep_sets: [],
+			dns_locked: false, notes: notes };
+	}
 	let auto = (det.mode == 'auto') && active;
 	let steer = (det.mode == 'steered') && active;
 	if (det.all_lan_owner && active)
@@ -1268,6 +1313,21 @@ function enforce(uci, s, opts) {
 			proto: 'all', target: 'MARK', set_xmark: mark };
 	}, 'ipset', 'firewall'))
 		cf = true;
+	// The tunnel carries no IPv6, so a dual-stack client would reach a steered
+	// domain over WAN IPv6 with its real address. dnsmasq also puts the AAAA
+	// answers in an IPv6 set with the same mark; the mark's IPv6 prohibit
+	// (dev_v6, with block_ipv6) blocks it and clients fall back to IPv4.
+	let setname6 = setname + '6';
+	let dom_sets6 = length(steer_doms) ? [ setname6 ] : [];
+	if (reconcile_rules(uci, 'ipset', 'domain_set6', iface, dom_sets6, function(n) {
+		return { name: n, family: 'ipv6', match: [ 'dest_ip' ] };
+	}, 'name', 'firewall'))
+		cf = true;
+	if (reconcile_rules(uci, 'rule', 'domain_mark6', iface, dom_sets6, function(n) {
+		return { name: 'NordVPN domains IPv6 ' + iface, src: det.lan_zone, dest: '*', ipset: n, family: 'ipv6',
+			proto: 'all', target: 'MARK', set_xmark: mark };
+	}, 'ipset', 'firewall'))
+		cf = true;
 	// Retain this per-instance hint for compatibility. The transaction executor
 	// independently inventories before/after snapshots for every instance at
 	// the global reload boundary; it does not rely on this local list.
@@ -1275,6 +1335,8 @@ function enforce(uci, s, opts) {
 	if (no_domain_removed(set_domains(uci, iface, 'domain_dns'), steer_doms))
 		push(keep_sets, setname);
 	if (reconcile_domain_dns(uci, iface, setname, steer_doms))
+		cd = true;
+	if (reconcile_domain_dns(uci, iface, setname6, steer_doms, 'domain_dns6', '6'))
 		cd = true;
 
 	// 1b-ip. Destination steering: same mark, matched on the destination
@@ -1309,7 +1371,8 @@ function enforce(uci, s, opts) {
 		uci.foreach('firewall', 'rule', function(sec) {
 			if (sec[MARK] != '1' || sec.nordvpn_iface != iface)
 				return;
-			if ((sec[ROLE] == 'device_mark' || sec[ROLE] == 'domain_mark' || sec[ROLE] == 'ip_mark') && sec.set_xmark != mark) {
+			if ((sec[ROLE] == 'device_mark' || sec[ROLE] == 'domain_mark' || sec[ROLE] == 'domain_mark6' ||
+			     sec[ROLE] == 'ip_mark') && sec.set_xmark != mark) {
 				uci.set('firewall', sec['.name'], 'set_xmark', mark);
 				cf = true;
 			}
@@ -1374,7 +1437,7 @@ function enforce(uci, s, opts) {
 		let r = sec[ROLE];
 		if ((r == 'bypass_mark' || r == 'bypass_domain_mark' || r == 'bypass_ip_mark') && sec.nordvpn_iface == iface)
 			push(byp_secs, sec['.name']);
-		else if (length(byp_secs) && (r == 'device_mark' || r == 'domain_mark' || r == 'ip_mark'))
+		else if (length(byp_secs) && (r == 'device_mark' || r == 'domain_mark' || r == 'domain_mark6' || r == 'ip_mark'))
 			late = true;
 	});
 	if (late) {
@@ -1808,5 +1871,5 @@ function enforce(uci, s, opts) {
 		dns_locked: lock != null, notes: notes };
 }
 
-return { detect, enforce, find_wan_zone, find_lan_zone, count_user_routes, recommend_mtu,
+return { adapters, detect, enforce, find_wan_zone, find_lan_zone, count_user_routes, recommend_mtu,
 	rt_table_id, device_mark, device_owners, network_owners, wan_link, all_lan_owner, domain_set_name, bypass_set_name, nftset_supported };

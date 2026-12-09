@@ -15,7 +15,7 @@ context rather than trusting a second worker argument. Manual CLI jobs reserve
 an ID themselves. Duplicate starts for the same instance/kind return the same
 active reservation. A different operation receives an explicit busy response.
 
-The status file remains `/tmp/nordvpn_apply_status.json`. A short, stable
+The status file remains `/var/run/nordvpn/apply_status.json`. A short, stable
 `<status>.metadata.lock` advisory lock protects conditional reads/transitions.
 It never spans spawn, network calls or work. A separate stable
 `<status>.execution.lock` advisory lock covers worker claim, execution and

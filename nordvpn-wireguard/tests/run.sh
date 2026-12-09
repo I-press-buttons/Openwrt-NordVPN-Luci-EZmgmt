@@ -21,6 +21,11 @@ if ! command -v "$UCODE" >/dev/null 2>&1; then
 	exit 2
 fi
 
+# Runtime state goes to a scratch directory, not the router's /var/run/nordvpn.
+NORDVPN_STATE_DIR="$(mktemp -d)" || exit 1
+export NORDVPN_STATE_DIR
+trap 'rm -rf "$NORDVPN_STATE_DIR"' EXIT
+
 status=0
 for t in "$here"/test_*.uc; do
 	echo "== ${t##*/} =="

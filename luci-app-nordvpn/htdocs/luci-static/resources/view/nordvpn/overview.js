@@ -2691,8 +2691,8 @@ return view.extend({
 			E('p', { class: 'nv-inline-note' }, _('Shared by all tunnels. Save applies the cache setting together with the selected tunnel’s edits.')),
 			this.credNode,
 			E('fieldset', { class: 'cbi-section' }, [ E('legend', {}, _('Server list')), E('div', {}, [
-			this.row(_('Cache directory'), [ this.input('cache_dir', 'text', gm('cache_dir', ''), { placeholder: '/tmp' }) ],
-				_('Where to store the downloaded server list, shared by all instances (leave empty for /tmp)')),
+			this.row(_('Cache directory'), [ this.input('cache_dir', 'text', gm('cache_dir', ''), { placeholder: '/var/run/nordvpn' }) ],
+				_('Where to store the downloaded server list, shared by all instances (leave empty for /var/run/nordvpn, in RAM)')),
 			this.row(_('Server cache'), [
 				E('div', { class: 'nv-inline' }, [
 					this.cacheRow,

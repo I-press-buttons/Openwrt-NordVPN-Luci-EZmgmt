@@ -196,7 +196,7 @@ write_cache(cache, cpath);
 // 6b. rotation state persistence: the daemon's attempt clock survives a restart
 //     and neither writer clobbers the other's timestamp.
 {
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 	eq('last_attempt 0 when no state', _rotate.last_attempt_ts(), 0);
 	_rotate.mark_attempt(1000);
 	eq('last_attempt persisted', _rotate.last_attempt_ts(), 1000);
@@ -205,7 +205,7 @@ write_cache(cache, cpath);
 	eq('record merged last_success', _rotate.read_state().last_success, 2000);
 	_rotate.mark_attempt(3000);
 	eq('mark_attempt keeps last_success', _rotate.read_state().last_success, 2000);
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 }
 
 // 6c. unified locations: parsing in load_settings + the shared candidate set.
@@ -480,20 +480,20 @@ write_cache(cache, cpath);
 	// Watchdog keys live in the same per-instance rotate state: a recovery
 	// result persists last_recover + an incremented recover_fails without
 	// clobbering the rotation clock.
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 	_rotate.mark_attempt(1000);
 	_rotate.record({ degraded_since: 2000 });
 	_rotate.record({ last_recover: 3000, recover_fails: 1 });
 	let st8 = _rotate.read_state();
 	eq('watchdog: recovery keys persisted', [ st8.last_recover, st8.recover_fails, st8.degraded_since ], [ 3000, 1, 2000 ]);
 	eq('watchdog: rotation clock untouched', _rotate.last_attempt_ts(), 1000);
-	unlink('/tmp/nordvpn_rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
 
 	// Concurrent record() calls must serialize the read-modify-write cycle.
 	// Capture the parent snapshot before the child starts; without a state lock
 	// the parent overwrites the child's field from that stale snapshot.
-	let state_path = '/tmp/nordvpn_rotate_state.json';
-	let state_lock_path = '/tmp/nordvpn_rotate_state.lock';
+	let state_path = getenv('NORDVPN_STATE_DIR') + '/rotate_state.json';
+	let state_lock_path = getenv('NORDVPN_STATE_DIR') + '/rotate_state.lock';
 	let child_script = '/tmp/nordvpn_record_child.uc';
 	unlink(state_path);
 	unlink(state_lock_path);
@@ -896,14 +896,14 @@ write_cache(cache, cpath);
 	eq('legacy settings section listed', list_instances(uci), [ 'main' ]);
 
 	// Rotation state files are isolated per instance ('main' keeps the old path).
-	unlink('/tmp/nordvpn_rotate_state.json');
-	unlink('/tmp/nordvpn_rotate_state_media.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state_media.json');
 	_rotate.mark_attempt(1000);
 	_rotate.mark_attempt(2000, 'media');
 	eq('main rotate state isolated', _rotate.last_attempt_ts(), 1000);
 	eq('media rotate state isolated', _rotate.last_attempt_ts('media'), 2000);
-	unlink('/tmp/nordvpn_rotate_state.json');
-	unlink('/tmp/nordvpn_rotate_state_media.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state.json');
+	unlink(getenv('NORDVPN_STATE_DIR') + '/rotate_state_media.json');
 
 	// Status is per instance and reports its name.
 	global.MOCK_UCI = { nordvpn: {
@@ -928,9 +928,26 @@ write_cache(cache, cpath);
 	eq('dir: trailing slash still refused', vd('/usr/'), null);
 	eq('dir: prefix is by path segment', vd('/etcetera'), '/etcetera');
 	eq('dir: root refused', vd('/'), null);
-	eq('dir: refused dir falls back to /tmp',
-		_cmn.cache_file_path({ cache_dir: '/etc/uci-defaults' }), '/tmp/nordvpn_servers_cache.json');
+	eq('dir: refused dir falls back to the state dir',
+		_cmn.cache_file_path({ cache_dir: '/etc/uci-defaults' }), getenv('NORDVPN_STATE_DIR') + '/nordvpn_servers_cache.json');
+	// The kernel collapses repeated slashes, so '//etc' is /etc.
+	eq('dir: a leading double slash cannot dodge the deny list', vd('//etc/uci-defaults'), null);
+	eq('dir: double slash refused anywhere', vd('/mnt//usb'), null);
+	// /var is /tmp on OpenWrt, and /tmp's subdirectories belong to daemons
+	// (dnsmasq reads every file in its conf-dir, /tmp/dnsmasq.d).
+	eq('dir: dnsmasq conf-dir refused', vd('/tmp/dnsmasq.d'), null);
+	eq('dir: per-instance dnsmasq conf-dir refused', vd('/tmp/dnsmasq.cfg01411c.d'), null);
+	eq('dir: /var refused', vd('/var/etc'), null);
+	eq('dir: /tmp with a trailing slash still allowed', vd('/tmp/'), '/tmp/');
+	eq('dir: dnsmasq hosts dir refused', vd('/tmp/hosts'), null);
+	eq('dir: an own directory under /tmp still allowed', vd('/tmp/nordvpn'), '/tmp/nordvpn');
 	eq('table: name ok', vt('vpn'), 'vpn');
+	// main is the router's own table: steering "into" it would make every
+	// lookup match the WAN default, so the kill switch never fired. It means
+	// the default main-table mode, like an empty table.
+	eq('table: main means the default mode', vt('main'), '');
+	eq('table: 254 means the default mode', vt('254'), '');
+	eq('table: 0254 means the default mode', vt('0254'), '');
 	eq('table: local refused', vt('local'), null);
 	eq('table: 255 refused', vt('255'), null);
 	eq('table: newline refused', vt('vpn\n100 evil'), null);
@@ -1475,6 +1492,135 @@ write_cache(cache, cpath);
 	eq('table change: deselecting still removes only that network', lookups(), [ 'lan>101' ]);
 }
 
+// 8h. Local bypass routes never copy the uplink into the VPN table. Anything
+//     mirrored there is more specific than the tunnel's default, so a WAN
+//     subnet or a route an upstream DHCP server pushed (classless option 121,
+//     e.g. 0.0.0.0/1 + 128.0.0.0/1) would carry steered traffic past the
+//     tunnel and the kill switch in cleartext (TunnelVision).
+{
+	let st = function(over) {
+		let base = { name: 'main', enabled: true, interface: 'nordvpn', routing_table: '100',
+			auto_routing: false, killswitch: true, block_ipv6: true, vpn_dns: 'off',
+			source_networks: [ 'lan' ], source_devices: [], source_domains: [],
+			bypass_devices: [], bypass_domains: [] };
+		for (let k in over)
+			base[k] = over[k];
+		return base;
+	};
+	global.MOCK_UCI = { nordvpn: { main: { '.type': 'instance', interface: 'nordvpn', enabled: '1' } },
+		network: {
+			nordvpn: { '.type': 'interface', proto: 'wireguard', private_key: KEY, vpn_type: 'nordvpn' },
+			lan: { '.type': 'interface', proto: 'static', ipaddr: '192.168.1.1/24' },
+			wan: { '.type': 'interface', proto: 'static', ipaddr: '198.51.100.2/24' },
+			wwan: { '.type': 'interface', proto: 'dhcp' },
+			home: { '.type': 'interface', proto: 'wireguard' },
+			home_peer: { '.type': 'wireguard_home', interface: 'home', route_allowed_ips: '1',
+				allowed_ips: [ '10.44.0.0/16' ] },
+			docker: { '.type': 'interface', proto: 'none' },
+			ovpn: { '.type': 'interface', proto: 'none' } },
+		firewall: {
+			zlan: { '.type': 'zone', name: 'lan', network: [ 'lan' ] },
+			zwan: { '.type': 'zone', name: 'wan', masq: '1', network: [ 'wan', 'wwan', 'home' ] } } };
+	let dump = { interface: [
+		{ interface: 'lan', l3_device: 'br-lan', 'ipv4-address': [ { address: '192.168.1.1', mask: 24 } ] },
+		{ interface: 'wan', l3_device: 'eth1', 'ipv4-address': [ { address: '198.51.100.2', mask: 24 } ] },
+		{ interface: 'wwan', l3_device: 'phy0-sta0', 'ipv4-address': [ { address: '100.72.9.14', mask: 10 } ] },
+		{ interface: 'home', l3_device: 'home', 'ipv4-address': [ { address: '10.44.0.2', mask: 32 } ] },
+		{ interface: 'docker', l3_device: 'docker0', 'ipv4-address': [ { address: '172.17.0.1', mask: 16 } ] },
+		{ interface: 'ovpn', l3_device: 'tun0', 'ipv4-address': [] } ] };
+	let routes = {
+		// Hostile hotspot: classless static routes pushed to the uplink.
+		static: '0.0.0.0/1 via 100.64.0.1 dev phy0-sta0 \n128.0.0.0/1 via 100.64.0.1 dev phy0-sta0 \n' +
+			'10.20.0.0/16 via 100.64.0.1 dev phy0-sta0 \n',
+		boot: '0.0.0.0/1 dev tun0 scope link \n128.0.0.0/1 dev tun0 scope link \n',
+		kernel: '192.168.1.0/24 dev br-lan scope link src 192.168.1.1 \n' +
+			'198.51.100.0/24 dev eth1 scope link src 198.51.100.2 \n' +
+			'100.64.0.0/10 dev phy0-sta0 scope link src 100.72.9.14 \n' +
+			'172.17.0.0/16 dev docker0 scope link src 172.17.0.1 \n'
+	};
+	let base_run = _routing.adapters.run;
+	_routing.adapters.run = function(argv) {
+		if (argv[0] == 'ubus' && argv[3] == 'dump')
+			return { code: 0, stdout: sprintf('%J', dump) };
+		if (argv[0] == 'ip' && argv[1] == '-4' && argv[2] == 'route' && argv[6] == 'proto')
+			return { code: 0, stdout: routes[argv[7]] || '' };
+		return base_run(argv);
+	};
+	let locals = function() {
+		let out = [];
+		for (let k, v in global.MOCK_UCI.network)
+			if (v.nordvpn_role == 'steer_local')
+				push(out, v.target);
+		return sort(out);
+	};
+	enforce_routing(cursor(), st({}));
+	_routing.adapters.run = base_run;
+	let got = locals();
+	ok('uplink: the LAN subnet stays local', index(got, '192.168.1.0/24') >= 0);
+	ok('uplink: a local bridge (docker) stays local', index(got, '172.17.0.0/16') >= 0);
+	ok('uplink: own WireGuard subnets in the WAN zone stay local', index(got, '10.44.0.0/16') >= 0);
+	ok('uplink: static WAN subnet is not mirrored', index(got, '198.51.100.0/24') < 0);
+	ok('uplink: DHCP uplink subnet is not mirrored', index(got, '100.64.0.0/10') < 0);
+	ok('uplink: pushed /1 routes are not mirrored',
+		index(got, '0.0.0.0/1') < 0 && index(got, '128.0.0.0/1') < 0);
+	ok('uplink: other pushed routes are not mirrored', index(got, '10.20.0.0/16') < 0);
+	eq('uplink: only local destinations are mirrored', got,
+		[ '10.44.0.0/16', '172.17.0.0/16', '192.168.1.0/24' ]);
+}
+
+// 8i. Manual mode leaves routing and the firewall as they are, as the panel
+//     says. A user route that references the tunnel used to make the next
+//     save delete the kill switch, the IPv6 block and the rest; Disable and
+//     Delete (everything switched off) still release them.
+{
+	let st = function(over) {
+		let base = { name: 'main', enabled: true, interface: 'nordvpn', routing_table: '100',
+			auto_routing: false, killswitch: true, block_ipv6: true, vpn_dns: 'off',
+			source_networks: [ 'lan' ], source_devices: [], source_domains: [],
+			bypass_devices: [], bypass_domains: [] };
+		for (let k in over)
+			base[k] = over[k];
+		return base;
+	};
+	global.MOCK_UCI = { nordvpn: { main: { '.type': 'instance', interface: 'nordvpn', enabled: '1' } },
+		network: {
+			nordvpn: { '.type': 'interface', proto: 'wireguard', private_key: KEY, vpn_type: 'nordvpn' },
+			lan: { '.type': 'interface', proto: 'static', ipaddr: '192.168.1.1/24' } },
+		firewall: {
+			zlan: { '.type': 'zone', name: 'lan', network: [ 'lan' ] },
+			zwan: { '.type': 'zone', name: 'wan', masq: '1', network: [ 'wan' ] } } };
+	let roles = function(conf, role) {
+		let out = [];
+		for (let k, v in global.MOCK_UCI[conf])
+			if (v.nordvpn_role == role)
+				push(out, v);
+		return out;
+	};
+	let protections = () => [ length(roles('network', 'steer_lookup')), length(roles('network', 'steer_ks')),
+		length(roles('network', 'steer_v6')) ];
+	enforce_routing(cursor(), st({}));
+	eq('manual: protections in place before', protections(), [ 1, 1, 1 ]);
+
+	global.MOCK_UCI.network.userroute = { '.type': 'route', interface: 'nordvpn', target: '10.0.0.0/8' };
+	eq('manual: a user route referencing the tunnel is detected', detect_routing(cursor(), st({}), false).mode, 'manual');
+	let res = enforce_routing(cursor(), st({}));
+	eq('manual: protections are kept', protections(), [ 1, 1, 1 ]);
+	ok('manual: nothing is changed', !res.changed_network && !res.changed_firewall && !res.changed_dhcp);
+	ok('manual: the result says so', length(filter(res.notes, (n) => index(n, 'manual routing') >= 0)) == 1);
+	res = enforce_routing(cursor(), st({ killswitch: false }));
+	eq('manual: settings are not applied either', protections(), [ 1, 1, 1 ]);
+
+	enforce_routing(cursor(), st({ enabled: false }));
+	eq('manual: disabling still releases everything', protections(), [ 0, 0, 0 ]);
+	enforce_routing(cursor(), st({}));
+	delete global.MOCK_UCI.network.userroute;
+	enforce_routing(cursor(), st({}));
+	global.MOCK_UCI.network.userroute = { '.type': 'route', interface: 'nordvpn', target: '10.0.0.0/8' };
+	enforce_routing(cursor(), st({ killswitch: false, block_ipv6: false, source_networks: [] }));
+	eq('manual: deleting (everything off) still releases everything', protections(), [ 0, 0, 0 ]);
+	ok('manual: the user route is never touched', global.MOCK_UCI.network.userroute != null);
+}
+
 // 9b. domain steering: dnsmasq resolves the listed domains into a stamped fw4
 //     nft set, one MARK rule gives them the instance's device mark, and the
 //     device lookup / prohibit rules route them. Needs dnsmasq nftset support.
@@ -1549,6 +1695,27 @@ write_cache(cache, cpath);
 		(f) => f.src == 'lan' && f.dest == 'nordvpn_rs')), 1);
 	ok('user dnsmasq ipset untouched', global.MOCK_UCI.dhcp.user != null && global.MOCK_UCI.dhcp.user.domain[0] == 'user.example');
 
+	// IPv6: the tunnel carries none, so a dual-stack client must not reach a
+	// steered domain over WAN IPv6. dnsmasq fills a second (IPv6) set from
+	// the AAAA answers, it gets the same mark, and the mark's IPv6 prohibit
+	// blocks it, so clients fall back to IPv4 through the tunnel.
+	let sets6 = count('firewall', 'domain_set6');
+	ok('ipv6: one fw4 ipset', length(sets6) == 1 && sets6[0]['.type'] == 'ipset' &&
+		sets6[0].name == 'nv_nordvpn_rs_dom6' && sets6[0].family == 'ipv6' &&
+		sprintf('%J', sets6[0].match) == sprintf('%J', [ 'dest_ip' ]));
+	let mr6 = count('firewall', 'domain_mark6');
+	ok('ipv6: one MARK rule on the set, same mark', length(mr6) == 1 && mr6[0].ipset == 'nv_nordvpn_rs_dom6' &&
+		mr6[0].family == 'ipv6' && mr6[0].target == 'MARK' && mr6[0].src == 'lan' && mr6[0].dest == '*' &&
+		mr6[0].set_xmark == '0x64000000/0xff000000');
+	let dd6 = count('dhcp', 'domain_dns6');
+	ok('ipv6: one dnsmasq nftset section', length(dd6) == 1 && dd6[0]['.type'] == 'ipset' &&
+		sprintf('%J', dd6[0].name) == sprintf('%J', [ 'nv_nordvpn_rs_dom6' ]) &&
+		sprintf('%J', dd6[0].domain) == sprintf('%J', [ 'example.com', 'b.org' ]) &&
+		dd6[0].table == 'fw4' && dd6[0].table_family == 'inet' && dd6[0].family == '6');
+	let v6 = count('network', 'dev_v6');
+	ok('ipv6: the mark is prohibited over IPv6', length(v6) == 1 && v6[0]['.type'] == 'rule6' &&
+		v6[0].mark == '0x64000000/0xff000000' && v6[0].action == 'prohibit');
+
 	res = enforce_routing(uci, msteer({}), yes);
 	ok('domain steering is idempotent', !res.changed_network && !res.changed_firewall && !res.changed_dhcp);
 	eq('an unchanged domain list keeps its set across a reload', res.keep_sets, [ 'nv_nordvpn_rs_dom' ]);
@@ -1576,11 +1743,13 @@ write_cache(cache, cpath);
 
 	res = enforce_routing(uci, msteer({ routing_table: '101' }), yes);
 	ok('a table change moves the domain mark', count('firewall', 'domain_mark')[0].set_xmark == '0x65000000/0xff000000');
+	ok('a table change moves the IPv6 domain mark', (count('firewall', 'domain_mark6')[0] || {}).set_xmark == '0x65000000/0xff000000');
 
 	res = enforce_routing(uci, msteer({}), { nftset: false });
 	ok('unsupported dnsmasq: no domain objects', length(count('firewall', 'domain_set')) == 0 &&
 		length(count('firewall', 'domain_mark')) == 0 && length(count('dhcp', 'domain_dns')) == 0 &&
-		length(count('network', 'dev_lookup')) == 0);
+		length(count('firewall', 'domain_set6')) == 0 && length(count('firewall', 'domain_mark6')) == 0 &&
+		length(count('dhcp', 'domain_dns6')) == 0 && length(count('network', 'dev_lookup')) == 0);
 	ok('unsupported dnsmasq: note', length(filter(res.notes, (n) => index(n, 'dnsmasq-full') >= 0)) == 1);
 
 	enforce_routing(uci, msteer({}), yes);
@@ -1599,6 +1768,8 @@ write_cache(cache, cpath);
 	enforce_routing(uci, msteer({ source_domains: [] }), yes);
 	ok('clearing domains removes every domain object', length(count('firewall', 'domain_set')) == 0 &&
 		length(count('firewall', 'domain_mark')) == 0 && length(count('dhcp', 'domain_dns')) == 0 &&
+		length(count('firewall', 'domain_set6')) == 0 && length(count('firewall', 'domain_mark6')) == 0 &&
+		length(count('dhcp', 'domain_dns6')) == 0 &&
 		length(count('network', 'dev_lookup')) == 0 && global.MOCK_UCI.dhcp.user != null);
 
 	enforce_routing(uci, msteer({}), yes);
@@ -1768,7 +1939,7 @@ write_cache(cache, cpath);
 	eq('history: file stays capped', length(_history.read_events(inst)), _cmn.HISTORY_MAX);
 	_history.clear_events(inst);
 	eq('history: cleared', _history.read_events(inst), []);
-	eq('history: main keeps the historical path', _history.history_path(null), '/tmp/nordvpn_events.json');
+	eq('history: main uses events.json in the state dir', _history.history_path(null), getenv('NORDVPN_STATE_DIR') + '/events.json');
 
 	// Outcome -> event mapping for rotation and apply.
 	eq('rot event: success', _rotate.rotation_event({ ok: true, server: 'b', from: 'a' }, 'watchdog'),
@@ -2195,7 +2366,7 @@ write_cache(cache, cpath);
 // 13. Refresh status: a 'running' record whose worker is gone must not lock
 //     the refresh button (and every new refresh) forever.
 {
-	let FETCH_STATUS = '/tmp/nordvpn_fetch_status.json';
+	let FETCH_STATUS = getenv('NORDVPN_STATE_DIR') + '/fetch_status.json';
 	let now = time();
 	ok('fetch: a fresh running record is running', _cache.fetch_running({ state: 'running',
 		updated_at_epoch: now, pid: _cmn.self_pid() }, now) == true);

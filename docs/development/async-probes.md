@@ -13,7 +13,7 @@ All methods accept `instance` (default `main`).
 | --- | --- | --- |
 | `external_ip_status` | read | Local observation; optional `id` selects that exact check |
 | `external_ip_start` | write | Fresh cached observation, deduplicated pending ID, bounded failure/backoff, or busy/error |
-| `external_ip` | read, existing | Retained synchronous legacy provider request |
+| `external_ip` | none (root only) | Retained synchronous legacy provider request |
 
 `external_ip_status` performs no cache/job recovery or writes. Read-only users
 can inspect existing observations; LuCI does not start checks without write
@@ -28,22 +28,24 @@ TTL and retry delay. An old successful payload is never returned as current
 protection after expiration or invalidation. A failed eligible LAN check makes
 the whole check failed rather than implying that LAN protection was confirmed.
 
-The legacy `external_ip` response and read ACL are preserved. It still performs
-one synchronous request (two for eligible legacy routing), each with the old
-eight-second timeout, and can block rpcd for approximately 8–16 seconds. This is
-an explicit compatibility limitation; LuCI does not call it. External clients
-should migrate to start/status. Removal needs a separate compatibility decision.
+The legacy `external_ip` response is preserved for root (`ubus call` on the
+router). It still performs one synchronous request (two for eligible legacy
+routing), each with the old eight-second timeout, and blocks rpcd for
+approximately 8–16 seconds. LuCI does not call it, so the `luci-app-nordvpn`
+ACL no longer grants it: a read-only LuCI account could otherwise keep rpcd,
+and with it the whole web interface, busy. External clients should use
+start/status.
 
 ## Ownership, publication and freshness
 
 Probes reuse `nordvpn.jobs` with a separate slot at
-`/tmp/nordvpn_probe_job.json`. A probe cannot occupy the tunnel/cache-refresh
+`/var/run/nordvpn/probe_job.json`. A probe cannot occupy the tunnel/cache-refresh
 execution slots. Reservation precedes spawn, workers claim the exact ID, and
 terminal job metadata is published while execution ownership is held. Job
 history contains completion metadata only, with no provider payload or keys.
 `jobs.peek()` supplies read-only status without recovering abandoned records.
 
-The atomic `/tmp/nordvpn_probe_cache.json` journal holds at most 16 latest
+The atomic `/var/run/nordvpn/probe_cache.json` journal holds at most 16 latest
 per-instance observations and 32 generation entries. Its advisory lock
 serializes mutation invalidation and worker publication. Versions are unique
 kernel UUIDs; an evicted version must be initialized with a new UUID before a

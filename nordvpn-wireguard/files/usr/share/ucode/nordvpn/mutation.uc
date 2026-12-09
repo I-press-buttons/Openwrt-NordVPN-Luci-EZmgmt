@@ -4,7 +4,7 @@
 'use strict';
 import { cursor } from 'uci';
 const c = require('nordvpn.common');
-const CONFIG_LOCK = '/tmp/nordvpn_configuration.lock';
+const CONFIG_LOCK = c.STATE_DIR + '/configuration.lock';
 
 // Reject aliased interfaces before touching their peer. The package creates
 // unique interfaces; hand-edited aliases cannot safely have separate owners.

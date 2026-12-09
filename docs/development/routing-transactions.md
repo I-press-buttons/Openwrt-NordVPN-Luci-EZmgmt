@@ -132,7 +132,7 @@ Initial full apply does not require a default route from a tunnel that has not
 been brought up. Activation checks the requested up/down state and a managed
 tunnel's installed default route before handshake verification begins.
 
-A checked atomic `/tmp/nordvpn_routing_<instance>.json` record is published as
+A checked atomic `/var/run/nordvpn/routing_<instance>.json` record is published as
 pending **before** mutations. If that write fails, execution stops. Terminal
 publication failure leaves pending state unconfirmed. Records contain only the
 stage/error/restoration summary and a compact generation of routing preferences;

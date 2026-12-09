@@ -14,7 +14,7 @@ function options(s) {
 	for (let k, v in (s || {})) if (substr(k, 0, 1) != '.') out[k] = v;
 	return out;
 }
-function outcome_path(name) { return '/tmp/nordvpn_routing_' + common.validate_instance(name) + '.json'; }
+function outcome_path(name) { return common.STATE_DIR + '/routing_' + common.validate_instance(name) + '.json'; }
 function generation(uci, name) {
 	let s = common.load_settings(uci, name), relevant = {};
 	for (let k in [ 'interface', 'enabled', 'auto_routing', 'routing_table', 'killswitch', 'block_ipv6', 'vpn_masq', 'vpn_dns', 'custom_dns',
@@ -786,10 +786,13 @@ verify_runtime = function(p, desired, tables) {
 			if (sec.nordvpn_managed == '1' && sec['.type'] == 'ipset' &&
 			    (sec.nordvpn_iface == p.interface || (global_domain?.active && global_domain?.valid))) {
 				let names = sec.name;
+				// dnsmasq lists an IPv6 set's members as 6#inet#fw4#<set>.
+				let fam = sec.family == '6' ? '6' : '4';
 				for (let name in type(names) == 'array' ? names : [ names ]) {
-					if (!name || index(text, '4#inet#fw4#' + name) < 0) return false;
+					let member = fam + '#inet#fw4#' + name;
+					if (!name || index(text, member) < 0) return false;
 					for (let domain in (sec.domain || []))
-						if (!length(filter(split(text, '\n'), (line) => index(line, 'nftset=/') == 0 && index(line, '/' + domain + '/') >= 0 && index(line, '4#inet#fw4#' + name) >= 0))) return false;
+						if (!length(filter(split(text, '\n'), (line) => index(line, 'nftset=/') == 0 && index(line, '/' + domain + '/') >= 0 && index(line, member) >= 0))) return false;
 				}
 			}
 		}

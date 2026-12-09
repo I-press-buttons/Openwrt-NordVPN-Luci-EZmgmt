@@ -11,6 +11,10 @@ name: Package feed
 on:
   workflow_dispatch:
 
+# Least privilege: read-only unless a job asks for more (deploy does).
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build ${{ matrix.flavor }} feed
