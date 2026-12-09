@@ -23,6 +23,11 @@ on:
 
 # Cancel superseded runs of a pull request. Everything else runs to completion
 # (a group of its own), since nightly and tag runs publish a release.
+# Least privilege: every job gets a read-only token unless it asks for more
+# (open-feature-pr, merge-feature-pr and release do).
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -73,6 +78,10 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # This job runs third-party code (npm packages, ucode from
+          # upstream, the OpenWrt SDK): keep the token out of .git/config.
+          persist-credentials: false
       - name: sh -n on shell scripts
         run: |
           for f in \
@@ -98,6 +107,10 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # This job runs third-party code (npm packages, ucode from
+          # upstream, the OpenWrt SDK): keep the token out of .git/config.
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
@@ -112,6 +125,10 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # This job runs third-party code (npm packages, ucode from
+          # upstream, the OpenWrt SDK): keep the token out of .git/config.
+          persist-credentials: false
       - name: Build a minimal ucode (core + fs + math)
         run: |
           sudo apt-get update
@@ -161,6 +178,10 @@ jobs:
        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     steps:
       - uses: actions/checkout@v4
+        with:
+          # This job runs third-party code (npm packages, ucode from
+          # upstream, the OpenWrt SDK): keep the token out of .git/config.
+          persist-credentials: false
 
       - name: Prepare host tools and the SDK working dir
         run: |
