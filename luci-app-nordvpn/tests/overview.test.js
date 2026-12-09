@@ -830,7 +830,42 @@ async function run() {
 		'saving a disabled instance does not apply or reconnect it');
 }
 
-run().catch(function(err) {
+// The rpcd ACL grants exactly the ubus methods the views call. uhttpd checks
+// every call against it, so a missing grant breaks the page (Save needs
+// `uci commit`) and tempts broad `*` grants, while an extra one hands
+// delegated LuCI users calls the page never makes, such as the synchronous
+// external_ip, apply and rotate_now that hold the single rpcd worker for
+// seconds to minutes.
+function checkAcl() {
+	var views = [
+		'htdocs/luci-static/resources/view/nordvpn/overview.js',
+		'htdocs/luci-static/resources/view/status/include/70_nordvpn.js'
+	];
+	var used = {};
+	views.forEach(function(v) {
+		var text = fs.readFileSync(__dirname + '/../' + v, 'utf8');
+		var re = /object:\s*'([a-z.]+)',\s*method:\s*'([a-z_]+)'/g, m;
+		while ((m = re.exec(text)) !== null)
+			used[m[1] + '.' + m[2]] = true;
+	});
+	var acl = JSON.parse(fs.readFileSync(__dirname +
+		'/../root/usr/share/rpcd/acl.d/luci-app-nordvpn.json', 'utf8'))['luci-app-nordvpn'];
+	var granted = {};
+	['read', 'write'].forEach(function(mode) {
+		var ubus = (acl[mode] || {}).ubus || {};
+		Object.keys(ubus).forEach(function(obj) {
+			ubus[obj].forEach(function(method) { granted[obj + '.' + method] = mode; });
+		});
+	});
+	var missing = Object.keys(used).filter(function(k) { return !granted[k]; }).sort();
+	var extra = Object.keys(granted).filter(function(k) { return !used[k]; }).sort();
+	assert.deepStrictEqual(missing, [], 'every ubus method the views call is granted');
+	assert.deepStrictEqual(extra, [], 'the ACL grants no ubus method the views never call');
+	assert.strictEqual(granted['uci.commit'], 'write', 'uci commit is a write grant');
+	assert.deepStrictEqual(acl.write.uci, ['nordvpn'], 'uci write (and so commit) stays limited to nordvpn');
+}
+
+run().then(checkAcl).catch(function(err) {
 	console.error(err);
 	process.exitCode = 1;
 });

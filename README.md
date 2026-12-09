@@ -558,7 +558,10 @@ It also reports `enabled`, `fixed` (a server is pinned), `rotation.next_run`,
 and, while the tunnel is up, `uptime` and `transfer`.
 
 Access is gated by the `luci-app-nordvpn` ACL. A read-only LuCI account can't
-call the write methods.
+call the write methods. The ACL grants only the methods the page uses; the
+synchronous `apply`, `rotate_now` and `external_ip`, which hold rpcd (and so
+all of LuCI) for seconds to minutes, and `status` and `clear_credentials`
+stay available to root through `ubus call`.
 
 </details>
 

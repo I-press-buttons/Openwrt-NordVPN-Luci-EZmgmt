@@ -191,10 +191,13 @@ ok('failed invalidation releases every instance lock', released != null);
 c.release_advisory(released);
 production_store.bump = original_bump;
 
-// Read ACL retains the compatibility endpoint but only write can start work.
+// Reads of cached checks are granted separately from starting one. The
+// synchronous compatibility endpoint is root-only: it blocks rpcd.
 let acl_path = split(RPCD, '/nordvpn-wireguard/')[0] + '/luci-app-nordvpn/root/usr/share/rpcd/acl.d/luci-app-nordvpn.json';
 let acl = json(readfile(acl_path))['luci-app-nordvpn'];
 ok('cache/status reads granted separately from probe starts', index(acl.read.ubus.nordvpn, 'external_ip_status') >= 0 && index(acl.read.ubus.nordvpn, 'external_ip_start') < 0 && index(acl.write.ubus.nordvpn, 'external_ip_start') >= 0);
+ok('the synchronous external_ip is not granted to LuCI', index(acl.read.ubus.nordvpn, 'external_ip') < 0 &&
+	index(acl.write.ubus.nordvpn, 'external_ip') < 0);
 let obj = loadfile(RPCD)().nordvpn;
 let original_status = p.service.status, original_start = p.service.start;
 let local_status = 0, local_start = 0;
